@@ -1293,6 +1293,17 @@ mod tests {
             "GENERATE DYNPRO h f e m ID n MESSAGE ms LINE l OFFSET o WORD w TRACE-FILE tf.",
             "TYPES: BEGIN OF MESH m,\n  a TYPE ta ASSOCIATION _b TO b ON x = y USING KEY k1\n            ASSOCIATION _c TO c ON x = z,\n  b TYPE tb ASSOCIATION _a TO a ON y = x USING KEY primary_key,\nEND OF MESH m.",
             "CLASS zcl DEFINITION.\n PUBLIC SECTION.\n  INTERFACES if_amdp_marker_hdb.\n  METHODS m.\nENDCLASS.\nCLASS zcl IMPLEMENTATION.\n METHOD m BY DATABASE PROCEDURE FOR HDB LANGUAGE LLANG OPTIONS READ-ONLY.\n  any text\n ENDMETHOD.\nENDCLASS.",
+            // SAP function modules of the 7.50 system (2026-12-01): the
+            // obsolete TABLE LINE for table_line
+            "DATA: lt TYPE TABLE OF i, x TYPE i.\nDELETE lt WHERE table line eq x.\nLOOP AT lt INTO x WHERE TABLE LINE > 10.\nENDLOOP.\nMODIFY lt FROM x TRANSPORTING table_line WHERE table line = 1.",
+            // && right after a backquote literal
+            "DATA s TYPE string.\ns = `[` && s && `] `&& s.\ns = `a`& `b`.",
+            // a program name with > in it, IF FOUND after the parameters
+            "PERFORM f(z>ebo) TABLES lt USING lv IF FOUND.\nPERFORM f(z>ebo) IF FOUND.",
+            // a binding name with the table body
+            "DATA: lt TYPE TABLE OF i, lv TYPE string.\nCALL TRANSFORMATION id SOURCE lt[] = lt[] RESULT XML lv.",
+            // a numeric constant as initial size
+            "CONSTANTS n TYPE i VALUE 5.\nDATA: lt TYPE TABLE OF i WITH HEADER LINE INITIAL SIZE n,\n      lu TYPE TABLE OF i INITIAL SIZE n.\nTYPES tt TYPE TABLE OF i INITIAL SIZE n.\nDATA lr TYPE RANGE OF i INITIAL SIZE n.",
         ] {
             let file = crate::parse(abap);
             for s in &file.statements {

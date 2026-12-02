@@ -712,8 +712,47 @@ pub struct Call {
     /// object the call is in, like `CLAS:ZCL_X`; set by the call graph
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
+    /// the actual parameters of a call of a function module, method, form
+    /// or constructor, in the order written; none for dynamic calls
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub arguments: Vec<CallArgument>,
     pub text: String,
     pub span: Span,
+}
+
+/// An actual parameter of a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CallArgument {
+    /// the section it is passed in, from the caller's side: `exporting`
+    /// (to an importing parameter, also the parameters in parentheses of a
+    /// functional call), `importing`, `changing`, `receiving`, `tables`,
+    /// `using` of PERFORM, `exceptions`
+    pub section: ArgumentSection,
+    /// the formal parameter, lower case; absent where it is not named, as
+    /// for PERFORM or the single argument of `m( x )`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
+    /// position within its section, from 0, where the parameter is not named
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<u32>,
+    /// the actual parameter as written
+    pub value: String,
+    /// the value of a text or number literal, or of a constant of the source
+    /// whose value is a literal, like `0006` for `'0006'` or `c_infty`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub constant: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArgumentSection {
+    Exporting,
+    Importing,
+    Changing,
+    Receiving,
+    Tables,
+    Using,
+    Exceptions,
 }
 
 /// Why the target of a call was not found.

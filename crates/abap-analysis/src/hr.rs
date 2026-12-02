@@ -1,7 +1,7 @@
 //! HR infotypes: the database tables of infotypes, `PAnnnn`, `PBnnnn` and
 //! `HRPnnnn`, read through the logical databases PNP and PCH,
-//! `HR_READ_INFOTYPE`, `RH_READ_INFTY` and the macros of PNP, and what those
-//! macros read and write.
+//! `HR_READ_INFOTYPE`, `RH_READ_INFTY` and the macros of PNP, written
+//! through `HR_INFOTYPE_OPERATION`, and what the macros read and write.
 
 use std::collections::HashMap;
 
@@ -80,10 +80,18 @@ pub(crate) fn infotypes(symbols: &m::FileSymbols) -> Vec<Infotype> {
 }
 
 fn read(name: String) -> m::TableAccess {
+    access(name, m::DbOperation::Select)
+}
+
+fn access(name: String, operation: m::DbOperation) -> m::TableAccess {
     m::TableAccess {
         name,
-        access: m::AccessKind::Read,
-        operation: m::DbOperation::Select,
+        access: if operation == m::DbOperation::Select {
+            m::AccessKind::Read
+        } else {
+            m::AccessKind::Write
+        },
+        operation,
         store: None,
         via: None,
         depends: None,
@@ -138,10 +146,27 @@ const READERS: &[(&str, Reader, Option<&str>)] = &[
     ("RH_READ_INFTY_1001", Reader::Planning, Some("1001")),
 ];
 
-/// The infotype tables a statement reads from the database: `GET PERNR`
-/// and `GET OBJEC` those of the declared infotypes, `HR_READ_INFOTYPE`,
-/// `RH_READ_INFTY` and `RP-READ-INFOTYPE` the one they name.
-pub(crate) fn infotype_reads(
+/// What `HR_INFOTYPE_OPERATION` does to the infotype table by its
+/// parameter `operation`, a value of the domain ACTIO (CHAR 20): `INS`
+/// create, `INSS` create for actions not converted to change, `COP` copy,
+/// `MOD` change, `LIS9` delimit, `EDQ` lock or unlock, `DEL` delete, `DIS`
+/// display. Other or unknown values, like a variable, write.
+fn operation(value: Option<&str>) -> m::DbOperation {
+    use m::DbOperation as O;
+    match value.map(str::to_ascii_uppercase).as_deref() {
+        Some("INS" | "INSS" | "COP") => O::Insert,
+        Some("MOD" | "LIS9" | "EDQ") => O::Update,
+        Some("DEL") => O::Delete,
+        Some("DIS") => O::Select,
+        _ => O::Modify,
+    }
+}
+
+/// The infotype tables a statement reads from or writes to the database:
+/// `GET PERNR` and `GET OBJEC` those of the declared infotypes,
+/// `HR_READ_INFOTYPE`, `RH_READ_INFTY` and `RP-READ-INFOTYPE` read the one
+/// they name, `HR_INFOTYPE_OPERATION` writes it.
+pub(crate) fn infotype_accesses(
     file: &File,
     s: &Statement,
     constants: &HashMap<String, String>,
@@ -161,8 +186,11 @@ pub(crate) fn infotype_reads(
             .collect(),
         // CALL FUNCTION 'HR_READ_INFOTYPE' EXPORTING ... infty = '0001'
         K::CallFunction => {
-            let Some(&(_, reader, fixed)) = words.get(2).and_then(|w| {
-                let name = raw(w, constants);
+            let name = words.get(2).map(|w| raw(w, constants)).unwrap_or_default();
+            let writes = name.eq_ignore_ascii_case("HR_INFOTYPE_OPERATION");
+            let Some(&(_, reader, fixed)) = (if writes {
+                Some(&(name.as_str(), Reader::Personnel, None))
+            } else {
                 READERS.iter().find(|r| r.0.eq_ignore_ascii_case(&name))
             }) else {
                 return Vec::new();
@@ -176,11 +204,16 @@ pub(crate) fn infotype_reads(
             let applicant = reader == Reader::Personnel
                 && value("tclas").is_some_and(|c| c.eq_ignore_ascii_case("B"));
             let reader = if applicant { Reader::Applicant } else { reader };
+            let operation = if writes {
+                operation(value("operation").as_deref())
+            } else {
+                m::DbOperation::Select
+            };
             fixed
                 .map(str::to_string)
                 .or_else(|| value("infty"))
                 .and_then(|n| table(&n, reader))
-                .map(read)
+                .map(|t| access(t, operation))
                 .into_iter()
                 .collect()
         }
@@ -285,9 +318,50 @@ mod tests {
         let declared = infotypes(&symbols);
         file.statements
             .iter()
-            .flat_map(|s| infotype_reads(&file, s, &constants, &declared))
+            .flat_map(|s| infotype_accesses(&file, s, &constants, &declared))
             .map(|t| t.name)
             .collect()
+    }
+
+    #[test]
+    fn infotype_operation_writes() {
+        let file = abap_syntax::parse(
+            "FUNCTION z_fm.
+  CONSTANTS c_infty TYPE infty VALUE '0006'.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = '0006' number = lv_pernr subtype = '1' operation = 'INS'
+    IMPORTING return = ls_ret.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = c_infty number = lv_pernr operation = 'del'.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = '0002' number = lv_pernr operation = 'DIS'.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = '0002' number = lv_pernr operation = lv_op.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = '0002' number = lv_appl operation = 'MOD' tclas = 'B'.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = lv_infty number = lv_pernr operation = 'INS'.
+ENDFUNCTION.",
+        );
+        let symbols = crate::symbols_of(&file);
+        let constants = crate::db::literal_constants(&symbols);
+        let got: Vec<(String, m::AccessKind, m::DbOperation)> = file
+            .statements
+            .iter()
+            .flat_map(|s| infotype_accesses(&file, s, &constants, &[]))
+            .map(|t| (t.name, t.access, t.operation))
+            .collect();
+        use m::{AccessKind as A, DbOperation as O};
+        assert_eq!(
+            got,
+            [
+                ("PA0006".to_string(), A::Write, O::Insert),
+                ("PA0006".to_string(), A::Write, O::Delete),
+                ("PA0002".to_string(), A::Read, O::Select),
+                ("PA0002".to_string(), A::Write, O::Modify),
+                ("PB0002".to_string(), A::Write, O::Update),
+            ]
+        );
     }
 
     #[test]

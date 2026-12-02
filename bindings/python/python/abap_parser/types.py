@@ -9,6 +9,8 @@ from typing import List, Literal, TypedDict
 
 AccessKind = Literal["read", "write", "change"]
 
+ArgumentSection = Literal["exporting", "importing", "changing", "receiving", "tables", "using", "exceptions"]
+
 CallKind = Literal["method", "constructor", "function", "form", "submit", "transaction", "include", "transformation", "screen", "module"]
 
 ConditionKind = Literal["or", "equiv", "and", "not", "compare", "is", "in", "between", "predicate", "catch"]
@@ -77,11 +79,28 @@ class BlockRef(_BlockRefRequired, _BlockRefOptional):
 _CallRequired = TypedDict("_CallRequired", {"dynamic": "bool", "hierarchy_incomplete": "bool", "is_static": "bool", "kind": "CallKind", "name": "str", "options": "List[str]", "resolved": "bool", "span": "Span", "text": "str"})
 
 
-_CallOptional = TypedDict("_CallOptional", {"badi": "str", "class": "str", "from": "BlockRef", "implementations": "List[str]", "program": "str", "receiver": "str", "through": "List[str]", "unit": "str", "unresolved": "Unresolved"}, total=False)
+_CallOptional = TypedDict("_CallOptional", {"arguments": "List[CallArgument]", "badi": "str", "class": "str", "from": "BlockRef", "implementations": "List[str]", "program": "str", "receiver": "str", "through": "List[str]", "unit": "str", "unresolved": "Unresolved"}, total=False)
 
 
 class Call(_CallRequired, _CallOptional):
     """A call from one processing block to another, or a dependency on an include."""
+
+
+class _CallArgumentRequired(TypedDict):
+    section: ArgumentSection
+    """the section it is passed in, from the caller's side: `exporting` (to an importing parameter, also the parameters in parentheses of a functional call), `importing`, `changing`, `receiving`, `tables`, `using` of PERFORM, `exceptions`"""
+    value: str
+    """the actual parameter as written"""
+
+
+class CallArgument(_CallArgumentRequired, total=False):
+    """An actual parameter of a call."""
+    constant: str
+    """the value of a text or number literal, or of a constant of the source whose value is a literal, like `0006` for `'0006'` or `c_infty`"""
+    parameter: str
+    """the formal parameter, lower case; absent where it is not named, as for PERFORM or the single argument of `m( x )`"""
+    position: int
+    """position within its section, from 0, where the parameter is not named"""
 
 
 class _CallGraphRequired(TypedDict):

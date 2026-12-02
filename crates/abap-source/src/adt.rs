@@ -202,6 +202,8 @@ const ENHANCEMENT_IMPLEMENTATIONS: &str = "/sap/bc/adt/enhancements/enhoxhh";
 const DATA_ELEMENTS: &str = "/sap/bc/adt/ddic/dataelements";
 const TABLE_TYPES: &str = "/sap/bc/adt/ddic/tabletypes";
 const TYPE_GROUPS: &str = "/sap/bc/adt/ddic/typegroups";
+/// database tables as source; not in the discovery of SAP_BASIS 7.50
+const DATABASE_TABLES: &str = "/sap/bc/adt/ddic/tables";
 
 /// The message of a rejected data preview query, on one line.
 fn rejection(xml: &str) -> String {
@@ -996,7 +998,10 @@ impl SourceProvider for AdtProvider {
                 )? {
                     return Ok(Some(s));
                 }
-                self.source(r, &format!("/sap/bc/adt/ddic/tables/{name}/source/main"))
+                if !self.capabilities().offers(DATABASE_TABLES) {
+                    return Ok(None);
+                }
+                self.source(r, &format!("{DATABASE_TABLES}/{name}/source/main"))
             }
             (ObjectKind::Ddls, _) => self.source(
                 r,
@@ -1627,6 +1632,21 @@ mod tests {
         let paths: Vec<String> = requests.try_iter().collect();
         assert!(
             !paths.iter().any(|p| p.contains("datapreview")),
+            "{paths:?}"
+        );
+        // no database tables as source, like SAP_BASIS 7.50: a name that is
+        // no structure is not asked as a table
+        assert!(adt
+            .fetch(&SourceRef::new(ObjectKind::Tabl, "PA0001"))
+            .unwrap()
+            .is_none());
+        let paths: Vec<String> = requests.try_iter().collect();
+        assert!(
+            paths.iter().any(|p| p.contains("/ddic/structures/")),
+            "{paths:?}"
+        );
+        assert!(
+            !paths.iter().any(|p| p.contains("/ddic/tables/")),
             "{paths:?}"
         );
     }

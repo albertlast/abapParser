@@ -1352,7 +1352,9 @@ fn build_unit<'a>(
     let infotypes = crate::hr::infotypes(symbols);
     for st in &file.statements {
         let mut found = crate::stores::store_accesses(file, st, &constants);
-        found.extend(crate::hr::infotype_reads(file, st, &constants, &infotypes));
+        found.extend(crate::hr::infotype_accesses(
+            file, st, &constants, &infotypes,
+        ));
         if found.is_empty() {
             continue;
         }

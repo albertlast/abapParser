@@ -1315,6 +1315,31 @@ impl Workspace {
                 }
             }
         }
+        // `MODIFY dbtab.` in one include on a TABLES work area of another,
+        // like the TOP include
+        let work_areas: Vec<String> = units
+            .iter()
+            .flat_map(|u| u.file.table_work_areas())
+            .collect();
+        for u in units.iter_mut() {
+            let short_form = u.file.statements.iter().any(|s| {
+                matches!(s.kind, K::ModifyInternal | K::DeleteInternal)
+                    && u.file
+                        .short_form_name(s)
+                        .is_some_and(|n| work_areas.contains(&n))
+            });
+            if short_form {
+                let mut file = u.file.clone();
+                file.short_forms_on_work_areas(&work_areas);
+                let symbols = crate::symbols_of(&file);
+                *u = Arc::new(Unit {
+                    reference: u.reference.clone(),
+                    origin: u.origin.clone(),
+                    file,
+                    symbols,
+                });
+            }
+        }
         let symbols = merge_symbols(units.iter().map(|u| &u.symbols));
         Some(Object {
             reference: r.clone(),
@@ -2146,6 +2171,32 @@ END-OF-DEFINITION.",
         assert!(calls
             .iter()
             .any(|c| c.kind == m::CallKind::Function && c.name == "Z_LOG"));
+    }
+
+    #[test]
+    fn short_forms_on_work_areas_of_other_includes() {
+        let mut p = MemoryProvider::new();
+        p.insert(
+            SourceRef::program("ZTP"),
+            "REPORT ztp.\nINCLUDE ztp_top.\nSTART-OF-SELECTION.\n  MODIFY tpara.\n  DELETE tpara.\n  MODIFY lt_x.",
+        );
+        p.insert(
+            SourceRef::program("ZTP_TOP"),
+            "TABLES tpara.\nDATA lt_x TYPE TABLE OF i WITH HEADER LINE.",
+        );
+        let ws = Workspace::new(Box::new(p));
+        let object = ws.object(&SourceRef::program("ZTP")).unwrap();
+        let kinds: Vec<K> = object.units[0]
+            .file
+            .statements
+            .iter()
+            .map(|s| s.kind)
+            .filter(|k| matches!(k, K::ModifyDatabase | K::DeleteDatabase | K::ModifyInternal))
+            .collect();
+        assert_eq!(
+            kinds,
+            [K::ModifyDatabase, K::DeleteDatabase, K::ModifyInternal]
+        );
     }
 
     /// Fails like an SAP system for the root class.

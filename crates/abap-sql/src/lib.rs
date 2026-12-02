@@ -945,7 +945,13 @@ impl<'a> Parser<'a> {
         } else {
             role
         };
-        let name = name.trim_start_matches('@').to_string();
+        let name = name.trim_start_matches('@');
+        // `*dbtab`, the second work area of TABLES, in obsolete short forms
+        // like `UPDATE *dbtab.`: the table is dbtab
+        let name = match name.strip_prefix('*') {
+            Some(n) if !n.is_empty() => n.to_string(),
+            _ => name.to_string(),
+        };
         (
             Some(m::DbTable {
                 name,
