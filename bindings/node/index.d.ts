@@ -137,8 +137,10 @@ export interface SourceOptions {
    */
   signal?: AbortSignal;
   /**
-   * cache folder for sources fetched through `adt`, and which objects it
-   * does not have; what `fetch` and `query` return is not cached. It holds
+   * cache folder for sources fetched through `adt`, which objects it does
+   * not have, and the ADT discovery and system components, so a second run
+   * asks the system nothing it has answered before; what `fetch` and
+   * `query` return is not cached. It holds
    * one folder per system and client, named after `adt.url` without its
    * scheme, port and path included, and the client, like `sap_44300-100`:
    * another URL to the same system, like a proxy on another port, starts
