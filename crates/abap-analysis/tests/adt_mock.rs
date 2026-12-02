@@ -77,7 +77,9 @@ fn sources_missing_locally_are_loaded_over_adt() {
     assert!(local_units.iter().all(|u| u
         .reference
         .starts_with(&format!("CLAS:{}", ROOT.to_ascii_uppercase()))));
-    assert!(remote_units.len() >= 2, "{:#?}", first.units);
+    // the exception class; the root's test classes, which use more, are
+    // not loaded
+    assert!(!remote_units.is_empty(), "{:#?}", first.units);
     // calls into classes that only came over ADT resolve to their methods
     let remote_classes: Vec<String> = remote_units
         .iter()

@@ -116,6 +116,12 @@ export interface SourceOptions {
      * up stay names; the note `dictionary: ...` says how many were not made.
      */
     dictionary?: number;
+    /**
+     * Load the test classes of classes too (`CLAS:ZCL_X/testclasses`). Test
+     * code does not run in production: by default it is left out, also of
+     * the classes given.
+     */
+    tests?: boolean;
   };
   /**
    * Called after each object loaded or looked for, without waiting for it.
