@@ -209,6 +209,10 @@ impl SourceProvider for FnProvider {
         tables::data_definition(&|l, q| self.select(l, q), entity)
     }
 
+    fn function_group(&self, function: &str) -> Result<Option<String>> {
+        tables::function_group(&|l, q| self.select(l, q), function)
+    }
+
     fn data_definitions(
         &self,
         entities: &[String],
@@ -336,6 +340,8 @@ mod tests {
         assert_eq!(c.implementations, ["ZCL_NEW", "ZCL_ON"]);
         assert_eq!(p.implementations("zif_x").unwrap(), ["ZCL_A", "ZCL_B"]);
         assert_eq!(p.subclasses("ZCL_BASE").unwrap(), ["ZCL_SUB"]);
+        assert_eq!(p.function_group("z_fm").unwrap().as_deref(), Some("ZGRP"));
+        assert_eq!(p.function_group("Z_UNKNOWN").unwrap(), None);
         let hooks = p
             .enhancements(&["ZREPORT".to_string()], &["Z_FM".to_string()])
             .unwrap();

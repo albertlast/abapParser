@@ -1059,6 +1059,10 @@ impl SourceProvider for AdtProvider {
 
     /// From the dependencies of the data definitions through the data
     /// preview; nothing where that is not allowed.
+    fn function_group(&self, function: &str) -> Result<Option<String>> {
+        AdtProvider::function_group(self, function)
+    }
+
     fn data_definition(&self, entity: &str) -> Result<Option<String>> {
         match tables::data_definition(&|l, q| self.query(l, q), entity) {
             Ok(d) => Ok(d),

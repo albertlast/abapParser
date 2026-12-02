@@ -219,6 +219,38 @@ pub(crate) fn data_definition(select: Select, entity: &str) -> Result<Option<Str
     Ok(select("data definitions", &query)?.and_then(|rows| first_column(rows).into_iter().next()))
 }
 
+/// The function group of a function module from its main program in
+/// TFDIR, `SAPLZGRP` of `ZGRP`, `/ABC/SAPLGRP` of `/ABC/GRP`; `None` when the
+/// query cannot be answered or TFDIR does not have it.
+pub(crate) fn function_group(select: Select, function: &str) -> Result<Option<String>> {
+    let key = function.to_ascii_uppercase();
+    if !is_name(&key) {
+        return Ok(None);
+    }
+    let query = Query::new("TFDIR", &["FUNCNAME", "PNAME"]).filter("FUNCNAME", [key.clone()]);
+    let rows = select("function groups", &query)?.unwrap_or_default();
+    Ok(rows
+        .iter()
+        .find(|r| non_empty(r.first()).is_some_and(|f| f.eq_ignore_ascii_case(&key)))
+        .and_then(|r| non_empty(r.get(1)))
+        .and_then(|p| group_of_main_program(&p)))
+}
+
+/// `ZGRP` of `SAPLZGRP`, `/ABC/GRP` of `/ABC/SAPLGRP`.
+pub(crate) fn group_of_main_program(program: &str) -> Option<String> {
+    let program = program.to_ascii_uppercase();
+    match program.strip_prefix('/').and_then(|p| p.split_once('/')) {
+        Some((ns, name)) => name
+            .strip_prefix("SAPL")
+            .filter(|g| !g.is_empty())
+            .map(|g| format!("/{ns}/{g}")),
+        None => program
+            .strip_prefix("SAPL")
+            .filter(|g| !g.is_empty())
+            .map(str::to_string),
+    }
+}
+
 /// The data definitions of several CDS entities with one query per 50
 /// names: entity to data definition, upper case, for those that have an
 /// active one; `None` when the query cannot be answered.
@@ -527,6 +559,17 @@ pub(crate) fn enhancements(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_of_main_programs() {
+        assert_eq!(group_of_main_program("SAPLZGRP").as_deref(), Some("ZGRP"));
+        assert_eq!(
+            group_of_main_program("/abc/saplgrp").as_deref(),
+            Some("/ABC/GRP")
+        );
+        assert_eq!(group_of_main_program("ZREPORT"), None);
+        assert_eq!(group_of_main_program("SAPL"), None);
+    }
 
     #[test]
     fn queries_in_sql_and_json() {

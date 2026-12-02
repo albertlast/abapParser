@@ -558,6 +558,15 @@ impl SourceProvider for FsProvider {
             .unwrap_or_default())
     }
 
+    fn function_group(&self, function: &str) -> Result<Option<String>> {
+        let function = function.to_ascii_uppercase();
+        Ok(self
+            .groups
+            .iter()
+            .find(|(_, fms)| fms.contains(&function))
+            .map(|(g, _)| g.clone()))
+    }
+
     fn function_interface(&self, function: &str) -> Result<Option<String>> {
         let function = function.to_ascii_uppercase();
         let Some(group) = self
@@ -726,6 +735,12 @@ mod tests {
             .contains("CLASS ZCL_ABAPGIT_APACK_MIGRATION"));
         let fms = p.function_modules("ZABAPGIT_PARALLEL").unwrap();
         assert!(fms.contains(&"Z_ABAPGIT_SERIALIZE_PARALLEL".to_string()));
+        assert_eq!(
+            p.function_group("z_abapgit_serialize_parallel")
+                .unwrap()
+                .as_deref(),
+            Some("ZABAPGIT_PARALLEL")
+        );
         let main = p
             .fetch(&SourceRef::program("SAPLZABAPGIT_PARALLEL"))
             .unwrap();
