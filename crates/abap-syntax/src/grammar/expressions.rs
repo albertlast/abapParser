@@ -1104,7 +1104,13 @@ fn call_transformation_options() -> Rule {
 
 fn call_transformation_parameters() -> Rule {
     alt!(
-        plus(seq!(alt!(E::Field, E::Integer), "=", E::SimpleSource3)),
+        // a binding name is free text: SAP code writes `SOURCE lt[] = lt[]`
+        plus(seq!(
+            alt!(E::Field, E::Integer),
+            opt_prio(E::TableBody),
+            "=",
+            E::SimpleSource3
+        )),
         E::Dynamic
     )
 }
@@ -1250,7 +1256,9 @@ fn component_compare() -> Rule {
     seq!(
         opt("NOT"),
         seq!(
-            E::ComponentChainSimple,
+            // SAP `abaploop_table_line`: obsolete `TABLE LINE` for
+            // `table_line`, outside of classes
+            alt_prio!("TABLE LINE", E::ComponentChainSimple),
             alt_prio!(
                 seq!(E::CompareOperator, E::Source),
                 seq!(
@@ -1858,7 +1866,8 @@ fn function_parameters() -> Rule {
 
 fn include_name() -> Rule {
     seq!(
-        re(r"^<?(\/\w+\/)?[\w%#]+(~\w+)?>?$"),
+        // `<` and `>` also inside, like `PERFORM f(z>ebo)` of SAP code
+        re(r"^<?(\/\w+\/)?[\w%#][\w%#<>]*(~\w+)?>?$"),
         star_prio(seq!(Tok::Dash, opt_prio(re(r"^\w+$"))))
     )
 }
@@ -9393,7 +9402,7 @@ fn type_table() -> Rule {
                     opt(E::FieldChain),
                     opt(per!(
                         "WITH HEADER LINE",
-                        seq!("INITIAL SIZE", E::Constant),
+                        seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain)),
                         plus_prio(E::TypeTableKey)
                     ))
                 ),
@@ -9401,7 +9410,7 @@ fn type_table() -> Rule {
                     "RANGE OF",
                     E::FieldChain,
                     opt_prio("WITH HEADER LINE"),
-                    opt_prio(seq!("INITIAL SIZE", E::Constant)),
+                    opt_prio(seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain))),
                     opt_prio("VALUE IS INITIAL")
                 ),
                 seq!(
@@ -9441,12 +9450,15 @@ fn type_table() -> Rule {
                         alt!(
                             opt(per!(
                                 "WITH HEADER LINE",
-                                seq!("INITIAL SIZE", E::Constant),
+                                seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain)),
                                 plus_prio(E::TypeTableKey)
                             )),
                             seq!(
                                 plus(E::TypeTableKey),
-                                opt_prio(seq!("INITIAL SIZE", E::Constant))
+                                opt_prio(seq!(
+                                    "INITIAL SIZE",
+                                    alt_prio!(E::Constant, E::FieldChain)
+                                ))
                             )
                         ),
                         opt_prio("VALUE IS INITIAL")
@@ -9456,7 +9468,7 @@ fn type_table() -> Rule {
                     "RANGE OF",
                     E::TypeName,
                     opt_prio("WITH HEADER LINE"),
-                    opt_prio(seq!("INITIAL SIZE", E::Constant)),
+                    opt_prio(seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain))),
                     opt_prio("VALUE IS INITIAL")
                 ),
                 seq!(

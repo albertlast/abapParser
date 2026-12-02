@@ -277,6 +277,67 @@ pub(crate) fn call_args(file: &File, s: &Statement, c: &m::Call, nth: usize) -> 
     }
 }
 
+/// The actual parameters of a call as the model gives them: the operand
+/// as written and, for a literal or a constant with a literal value, the
+/// value.
+pub(crate) fn arguments(
+    file: &File,
+    s: &Statement,
+    c: &m::Call,
+    nth: usize,
+    constants: &std::collections::HashMap<String, String>,
+) -> Vec<m::CallArgument> {
+    let Some(args) = call_args(file, s, c, nth) else {
+        return Vec::new();
+    };
+    let toks: Vec<&Token> = s.tokens.iter().map(|i| &file.tokens()[*i]).collect();
+    args.actuals
+        .iter()
+        .map(|a| {
+            let value = abap_syntax::join_tokens(
+                toks.iter()
+                    .copied()
+                    .filter(|t| a.contains(at(t)))
+                    .collect::<Vec<_>>(),
+            );
+            m::CallArgument {
+                section: match a.section {
+                    Section::Exporting => m::ArgumentSection::Exporting,
+                    Section::Importing => m::ArgumentSection::Importing,
+                    Section::Changing => m::ArgumentSection::Changing,
+                    Section::Receiving => m::ArgumentSection::Receiving,
+                    Section::Tables => m::ArgumentSection::Tables,
+                    Section::Using => m::ArgumentSection::Using,
+                    Section::Exceptions => m::ArgumentSection::Exceptions,
+                },
+                parameter: a.formal.clone(),
+                position: a.formal.is_none().then_some(a.index as u32),
+                constant: constant(&value, constants),
+                value,
+            }
+        })
+        .collect()
+}
+
+/// The value of a literal operand, or of a constant with a literal value.
+fn constant(value: &str, constants: &std::collections::HashMap<String, String>) -> Option<String> {
+    let quoted = |q: char| {
+        let inner = value.strip_prefix(q)?.strip_suffix(q)?;
+        let doubled: String = [q, q].iter().collect();
+        Some(inner.replace(&doubled, &q.to_string()))
+    };
+    if value.len() >= 2 {
+        if let Some(v) = quoted('\'').or_else(|| quoted('`')) {
+            return Some(v);
+        }
+    }
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(value.to_string());
+    }
+    constants.get(&value.to_ascii_lowercase()).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

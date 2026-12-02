@@ -187,6 +187,7 @@ const GT: i32 = '>' as i32;
 const AT: i32 = '@' as i32;
 const BACKSLASH: i32 = '\\' as i32;
 const BACKTICK: i32 = '`' as i32;
+const AMPERSAND: i32 = '&' as i32;
 const LBRACE: i32 = '{' as i32;
 const PIPE: i32 = '|' as i32;
 const RBRACE: i32 = '}' as i32;
@@ -657,8 +658,9 @@ impl Lexer {
                 && self.buf_count_is_even(BACKTICK)
             {
                 // end of ping literal; without a separator after it the
-                // following characters stay glued to the token
-                if is_after_literal(ahead) {
+                // following characters stay glued to the token, but for
+                // `&&` and `&`: SAP code writes `` `a`&& b ``
+                if is_after_literal(ahead) || ahead == AMPERSAND {
                     self.add();
                 }
                 self.mode = if ahead == DQUOTE {
@@ -752,6 +754,7 @@ mod tests {
         // SQLScript of an AMDP body: `'x';` is a literal and `;`
         assert_eq!(texts("a = 'x';"), ["a", "=", "'x'", ";"]);
         assert_eq!(texts("a = `x`;"), ["a", "=", "`x`;"]);
+        assert_eq!(texts("a = `x`&& b."), ["a", "=", "`x`", "&&", "b", "."]);
     }
 
     #[test]

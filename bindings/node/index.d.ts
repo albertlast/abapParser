@@ -80,8 +80,9 @@ export interface SourceOptions {
    * one table, it returns the rows, each an array of values in the order
    * of `columns` or an object by column, or null or undefined when it
    * cannot answer, which a note says. The tables: BADI_MAIN, BADI_IMPL,
-   * SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR, SEOMETAREL, TFDIR and
-   * ENHINCINX; `sql` suits ADT's data preview. Errors are reported as for
+   * SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR, SEOMETAREL, TFDIR,
+   * ENHINCINX and DDLDEPENDENCY (the data definition of a CDS entity, up
+   * to 50 entities in one query); `sql` suits ADT's data preview. Errors are reported as for
    * `fetch`. Without it, these lookups come only from `src` and `adt`. Only
    * the async functions take it.
    */
@@ -131,7 +132,11 @@ export interface SourceOptions {
   signal?: AbortSignal;
   /**
    * cache folder for sources fetched through `adt`, and which objects it
-   * does not have; what `fetch` and `query` return is not cached
+   * does not have; what `fetch` and `query` return is not cached. It holds
+   * one folder per system and client, named after `adt.url` without its
+   * scheme, port and path included, and the client, like `sap_44300-100`:
+   * another URL to the same system, like a proxy on another port, starts
+   * an empty folder
    */
   cache?: string;
   adt?: {

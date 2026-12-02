@@ -163,6 +163,8 @@ pub struct Workspace {
     data_definitions: Mutex<HashMap<String, Option<String>>>,
     data_elements: Mutex<HashMap<String, Option<String>>>,
     table_types: Mutex<HashMap<String, Option<m::DataType>>>,
+    /// function group -> the work areas of TABLES in its TOP include
+    group_work_areas: Mutex<HashMap<String, Vec<String>>>,
     dictionary_types: Mutex<HashMap<String, Option<m::DataType>>>,
     /// failed lookups that only add types, per kind: how many, the first by
     /// name
@@ -561,6 +563,7 @@ impl Workspace {
             data_definitions: Mutex::new(HashMap::new()),
             data_elements: Mutex::new(HashMap::new()),
             table_types: Mutex::new(HashMap::new()),
+            group_work_areas: Mutex::new(HashMap::new()),
             dictionary_types: Mutex::new(HashMap::new()),
             lookups_failed: Mutex::new(BTreeMap::new()),
             unreadable: Mutex::new(BTreeMap::new()),
@@ -1315,6 +1318,46 @@ impl Workspace {
                 }
             }
         }
+        // `MODIFY dbtab.` in one include on a TABLES work area of another,
+        // like the TOP include
+        let mut work_areas: Vec<String> = units
+            .iter()
+            .flat_map(|u| u.file.table_work_areas())
+            .collect();
+        // a function module by itself: those of the TOP include of its
+        // group, looked up only for a short form on a name not declared here
+        if r.kind == ObjectKind::Func {
+            let open = units.iter().any(|u| {
+                u.file.statements.iter().any(|s| {
+                    matches!(s.kind, K::ModifyInternal | K::DeleteInternal)
+                        && u.file
+                            .short_form_name(s)
+                            .is_some_and(|n| !work_areas.contains(&n))
+                })
+            });
+            if open {
+                work_areas.extend(self.function_group_work_areas(&r.name));
+            }
+        }
+        for u in units.iter_mut() {
+            let short_form = u.file.statements.iter().any(|s| {
+                matches!(s.kind, K::ModifyInternal | K::DeleteInternal)
+                    && u.file
+                        .short_form_name(s)
+                        .is_some_and(|n| work_areas.contains(&n))
+            });
+            if short_form {
+                let mut file = u.file.clone();
+                file.short_forms_on_work_areas(&work_areas);
+                let symbols = crate::symbols_of(&file);
+                *u = Arc::new(Unit {
+                    reference: u.reference.clone(),
+                    origin: u.origin.clone(),
+                    file,
+                    symbols,
+                });
+            }
+        }
         let symbols = merge_symbols(units.iter().map(|u| &u.symbols));
         Some(Object {
             reference: r.clone(),
@@ -1323,6 +1366,47 @@ impl Workspace {
             missing_includes,
             enhancements,
         })
+    }
+
+    /// The work areas of TABLES in the TOP include of the group of a
+    /// function module, `L<group>TOP` or `/ABC/L<group>TOP`, and in the
+    /// includes it includes; empty when the group is not known.
+    fn function_group_work_areas(&self, function: &str) -> Vec<String> {
+        let group = match self.provider.function_group(function) {
+            Ok(Some(g)) => g.to_ascii_uppercase(),
+            Ok(None) => return Vec::new(),
+            Err(e) => {
+                self.record(format!("function_group:{function}"), &e);
+                return Vec::new();
+            }
+        };
+        if let Some(w) = self.group_work_areas.lock().unwrap().get(&group) {
+            return w.clone();
+        }
+        let top = match group.strip_prefix('/').and_then(|g| g.split_once('/')) {
+            Some((ns, name)) => format!("/{ns}/L{name}TOP"),
+            None => format!("L{group}TOP"),
+        };
+        let mut seen: BTreeSet<String> = BTreeSet::from([top.clone()]);
+        let mut level = vec![top];
+        let mut out = Vec::new();
+        while !level.is_empty() {
+            let units = parallel_map(&level, |name| self.unit(&SourceRef::program(name)));
+            level = Vec::new();
+            for u in units.into_iter().flatten() {
+                out.extend(u.file.table_work_areas());
+                for name in includes(&u.file) {
+                    if seen.len() < MAX_INCLUDES && seen.insert(name.clone()) {
+                        level.push(name);
+                    }
+                }
+            }
+        }
+        self.group_work_areas
+            .lock()
+            .unwrap()
+            .insert(group, out.clone());
+        out
     }
 
     /// Adds the units the INCLUDE statements of `level` name, recursively;
@@ -2146,6 +2230,96 @@ END-OF-DEFINITION.",
         assert!(calls
             .iter()
             .any(|c| c.kind == m::CallKind::Function && c.name == "Z_LOG"));
+    }
+
+    #[test]
+    fn short_forms_on_work_areas_of_other_includes() {
+        let mut p = MemoryProvider::new();
+        p.insert(
+            SourceRef::program("ZTP"),
+            "REPORT ztp.\nINCLUDE ztp_top.\nSTART-OF-SELECTION.\n  MODIFY tpara.\n  DELETE tpara.\n  MODIFY lt_x.",
+        );
+        p.insert(
+            SourceRef::program("ZTP_TOP"),
+            "TABLES tpara.\nDATA lt_x TYPE TABLE OF i WITH HEADER LINE.",
+        );
+        let ws = Workspace::new(Box::new(p));
+        let object = ws.object(&SourceRef::program("ZTP")).unwrap();
+        let kinds: Vec<K> = object.units[0]
+            .file
+            .statements
+            .iter()
+            .map(|s| s.kind)
+            .filter(|k| matches!(k, K::ModifyDatabase | K::DeleteDatabase | K::ModifyInternal))
+            .collect();
+        assert_eq!(
+            kinds,
+            [K::ModifyDatabase, K::DeleteDatabase, K::ModifyInternal]
+        );
+    }
+
+    #[test]
+    fn function_module_sees_tables_of_its_top_include() {
+        let mut p = MemoryProvider::new();
+        p.insert(
+            SourceRef::function_module("Z_FM"),
+            "FUNCTION z_fm.
+  MODIFY tpara.
+  DELETE *t100.
+  MODIFY lt_x.
+ENDFUNCTION.",
+        );
+        p.insert_function_group("Z_FM", "ZGRP");
+        p.insert(
+            SourceRef::program("LZGRPTOP"),
+            "FUNCTION-POOL zgrp.
+TABLES tpara.
+INCLUDE lzgrpd01.",
+        );
+        p.insert(SourceRef::program("LZGRPD01"), "TABLES *t100.");
+        // a namespaced group
+        p.insert(
+            SourceRef::function_module("/ABC/FM"),
+            "FUNCTION /abc/fm.
+  MODIFY tpara.
+ENDFUNCTION.",
+        );
+        p.insert_function_group("/ABC/FM", "/ABC/GRP");
+        p.insert(SourceRef::program("/ABC/LGRPTOP"), "TABLES tpara.");
+        let ws = Workspace::new(Box::new(p));
+        let kinds = |name: &str| -> Vec<K> {
+            let object = ws.object(&SourceRef::function_module(name)).unwrap();
+            object.units[0]
+                .file
+                .statements
+                .iter()
+                .map(|s| s.kind)
+                .filter(|k| matches!(k, K::ModifyDatabase | K::DeleteDatabase | K::ModifyInternal))
+                .collect()
+        };
+        assert_eq!(
+            kinds("Z_FM"),
+            [K::ModifyDatabase, K::DeleteDatabase, K::ModifyInternal]
+        );
+        assert_eq!(kinds("/ABC/FM"), [K::ModifyDatabase]);
+        // logic has the write on the table
+        let logic = ws.logic(&SourceRef::function_module("Z_FM"), 0);
+        let tables: Vec<(String, m::AccessKind)> = logic.procedures[0]
+            .body
+            .iter()
+            .flat_map(|s| {
+                s.tables
+                    .iter()
+                    .map(|t| (t.name.to_ascii_uppercase(), t.access))
+            })
+            .collect();
+        assert_eq!(
+            tables,
+            [
+                ("TPARA".to_string(), m::AccessKind::Write),
+                ("T100".to_string(), m::AccessKind::Write)
+            ]
+        );
     }
 
     /// Fails like an SAP system for the root class.

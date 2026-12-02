@@ -24,6 +24,8 @@ export interface Amdp {
   using: string[];
 }
 
+export type ArgumentSection = "exporting" | "importing" | "changing" | "receiving" | "tables" | "using" | "exceptions";
+
 /** The processing block a statement belongs to. */
 export interface BlockRef {
   /** class of a method */
@@ -35,6 +37,8 @@ export interface BlockRef {
 
 /** A call from one processing block to another, or a dependency on an include. */
 export interface Call {
+  /** the actual parameters of a call of a function module, method, form or constructor, in the order written; none for dynamic calls */
+  arguments?: CallArgument[];
   /** BAdI called with `CALL BADI`, when its definition is known; `class` is then its interface */
   badi?: string;
   /** class or interface of a method or constructor, when known */
@@ -68,6 +72,20 @@ export interface Call {
   unit?: string;
   /** why the target was not found, when `resolved` is false; set by the call graph */
   unresolved?: Unresolved;
+}
+
+/** An actual parameter of a call. */
+export interface CallArgument {
+  /** the value of a text or number literal, or of a constant of the source whose value is a literal, like `0006` for `'0006'` or `c_infty` */
+  constant?: string;
+  /** the formal parameter, lower case; absent where it is not named, as for PERFORM or the single argument of `m( x )` */
+  parameter?: string;
+  /** position within its section, from 0, where the parameter is not named */
+  position?: number;
+  /** the section it is passed in, from the caller's side: `exporting` (to an importing parameter, also the parameters in parentheses of a functional call), `importing`, `changing`, `receiving`, `tables`, `using` of PERFORM, `exceptions` */
+  section: ArgumentSection;
+  /** the actual parameter as written */
+  value: string;
 }
 
 /** Calls across objects, loaded through the source providers. */

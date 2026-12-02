@@ -334,3 +334,14 @@ fn open_sql_host_variables() {
     );
     assert!(hv("SELECT * FROM t001 INTO TABLE @DATA(lt).").is_empty());
 }
+
+#[test]
+fn second_work_area_names_the_table() {
+    for src in [
+        "TABLES *tpara.\nUPDATE *tpara.",
+        "TABLES *tpara.\nMODIFY *tpara.",
+        "TABLES *tpara.\nSELECT SINGLE * FROM *tpara.",
+    ] {
+        assert_eq!(tables(&db(src)), [("tpara", m::DbTableRole::Main)], "{src}");
+    }
+}

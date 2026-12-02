@@ -91,6 +91,59 @@ impl File {
         join_tokens(self.statement_tokens(s))
     }
 
+    /// The table work areas this file declares with `TABLES`, upper case,
+    /// like `TPARA`; `TABLES *tpara` gives `*TPARA`.
+    pub fn table_work_areas(&self) -> Vec<String> {
+        self.statements
+            .iter()
+            .filter(|s| s.kind == StatementKind::Tables)
+            .filter_map(|s| {
+                let words: Vec<&Token> = self.statement_tokens(s).skip(1).collect();
+                let star = words.first().is_some_and(|t| t.text == "*");
+                let name = words.get(usize::from(star))?.upper();
+                Some(if star { format!("*{name}") } else { name })
+            })
+            .collect()
+    }
+
+    /// The obsolete short forms `MODIFY dbtab.` and `DELETE dbtab.` on a
+    /// table work area: by their words they change the header line of an
+    /// internal table, unless `dbtab` is one of `work_areas` (upper case),
+    /// declared with `TABLES` here or in another include of the program.
+    pub fn short_forms_on_work_areas(&mut self, work_areas: &[String]) {
+        use StatementKind as K;
+        if work_areas.is_empty() {
+            return;
+        }
+        for i in 0..self.statements.len() {
+            let s = &self.statements[i];
+            if !matches!(s.kind, K::ModifyInternal | K::DeleteInternal) {
+                continue;
+            }
+            if self
+                .short_form_name(s)
+                .is_some_and(|n| work_areas.contains(&n))
+            {
+                self.statements[i].kind = match s.kind {
+                    K::DeleteInternal => K::DeleteDatabase,
+                    _ => K::ModifyDatabase,
+                };
+            }
+        }
+    }
+
+    /// The name of a statement of two words, like `tpara` of `MODIFY tpara.`,
+    /// upper case.
+    pub fn short_form_name(&self, s: &Statement) -> Option<String> {
+        let mut words = self
+            .statement_tokens(s)
+            .filter(|t| t.kind != TokenKind::Punctuation);
+        let (_, name, None) = (words.next()?, words.next()?, words.next()) else {
+            return None;
+        };
+        Some(name.upper())
+    }
+
     /// Macros defined in this file, in source order.
     pub fn macros(&self) -> Vec<MacroDef> {
         let mut out = Vec::new();
@@ -176,6 +229,8 @@ pub fn parse_with_macros(source: &str, macros: &[MacroDef]) -> File {
 /// `TABLES` stay database tables.
 fn declared_tables(file: &mut File) {
     use StatementKind as K;
+    let work_areas = file.table_work_areas();
+    file.short_forms_on_work_areas(&work_areas);
     let ambiguous = |file: &File, s: &Statement| {
         matches!(s.kind, K::DeleteDatabase | K::ModifyDatabase)
             && file
@@ -793,6 +848,11 @@ mod tests {
         assert_eq!(
             deletes("DATA mara TYPE mara.\nTABLES t100.\nDELETE mara FROM mara.\nDELETE t100 FROM t100."),
             ["DeleteDatabase", "DeleteDatabase"]
+        );
+        // the short forms on a TABLES work area, not on a header line
+        assert_eq!(
+            deletes("TABLES: tpara, *tpara.\nMODIFY tpara.\nDELETE tpara.\nMODIFY *tpara.\nMODIFY itab.\nDELETE itab."),
+            ["ModifyDatabase", "DeleteDatabase", "ModifyDatabase", "ModifyInternal", "DeleteInternal"]
         );
     }
 

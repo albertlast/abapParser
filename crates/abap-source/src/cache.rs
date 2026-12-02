@@ -159,6 +159,11 @@ impl<P: SourceProvider> SourceProvider for CachedProvider<P> {
         self.inner.function_interface(function)
     }
 
+    fn function_group(&self, function: &str) -> Result<Option<String>> {
+        let key = function.to_ascii_uppercase();
+        self.lookup("function_group", &key, || self.inner.function_group(&key))
+    }
+
     fn screens(&self, program: &str) -> Result<Vec<crate::Screen>> {
         self.inner.screens(program)
     }

@@ -433,6 +433,12 @@ pub trait SourceProvider: Send + Sync {
         Ok(None)
     }
 
+    /// The function group of a function module, upper case, when the
+    /// provider knows it, like `ZGRP` or `/ABC/GRP`.
+    fn function_group(&self, _function: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Global classes implementing an interface, upper case, when the
     /// provider can list them. May name more classes, e.g. an SAP system
     /// answers with its where-used list; callers check the class sources.
@@ -533,6 +539,15 @@ impl SourceProvider for ChainProvider {
         for p in &self.providers {
             if let Some(x) = p.function_interface(function)? {
                 return Ok(Some(x));
+            }
+        }
+        Ok(None)
+    }
+
+    fn function_group(&self, function: &str) -> Result<Option<String>> {
+        for p in &self.providers {
+            if let Some(g) = p.function_group(function)? {
+                return Ok(Some(g));
             }
         }
         Ok(None)
@@ -681,6 +696,8 @@ pub struct MemoryProvider {
     sources: std::collections::HashMap<SourceRef, String>,
     badis: Vec<Badi>,
     hooks: Vec<Hook>,
+    /// function module -> function group, upper case
+    groups: std::collections::HashMap<String, String>,
 }
 
 impl MemoryProvider {
@@ -690,6 +707,12 @@ impl MemoryProvider {
 
     pub fn insert(&mut self, reference: SourceRef, text: impl Into<String>) {
         self.sources.insert(reference, text.into());
+    }
+
+    /// The function group of a function module.
+    pub fn insert_function_group(&mut self, function: &str, group: &str) {
+        self.groups
+            .insert(function.to_ascii_uppercase(), group.to_ascii_uppercase());
     }
 
     /// A BAdI, classic or of an enhancement spot.
@@ -729,6 +752,10 @@ impl SourceProvider for MemoryProvider {
 
     fn function_modules(&self, _group: &str) -> Result<Vec<String>> {
         Ok(Vec::new())
+    }
+
+    fn function_group(&self, function: &str) -> Result<Option<String>> {
+        Ok(self.groups.get(&function.to_ascii_uppercase()).cloned())
     }
 
     fn implementations(&self, interface: &str) -> Result<Vec<String>> {

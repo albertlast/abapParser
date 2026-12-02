@@ -419,6 +419,7 @@ pub(crate) fn main_program(symbols: &m::FileSymbols) -> Option<String> {
 impl<'a> CallExtractor<'a> {
     pub fn calls(&self) -> Vec<m::Call> {
         let blocks = statement_blocks(self.file);
+        let constants = crate::db::literal_constants(self.symbols);
         let mut scopes: HashMap<String, Scope> = HashMap::new();
         let mut out = Vec::new();
         for (i, s) in self.file.statements.iter().enumerate() {
@@ -452,10 +453,16 @@ impl<'a> CallExtractor<'a> {
             }
             let text = self.file.statement_text(s);
             let span = span_of(self.file, s);
+            let mut seen: HashMap<String, usize> = HashMap::new();
             for c in &mut out[before..] {
                 c.from = block.clone();
                 c.text = text.clone();
                 c.span = span;
+                let n = seen
+                    .entry(format!("{:?} {}", c.kind, c.name.to_ascii_lowercase()))
+                    .or_insert(0);
+                c.arguments = crate::args::arguments(self.file, s, c, *n, &constants);
+                *n += 1;
             }
         }
         self.amdp_calls(&blocks, &mut out);
@@ -1299,6 +1306,7 @@ pub(crate) fn new_call(
         resolved: false,
         hierarchy_incomplete: false,
         unit: None,
+        arguments: Vec::new(),
         text: String::new(),
         span: m::Span {
             start: zero,
@@ -1640,6 +1648,58 @@ ENDCLASS.",
                 "lcl_repo.get_item true",
                 "lcl_item.save true",
                 "lcl_repo.get_item true",
+            ]
+        );
+    }
+
+    #[test]
+    fn arguments_with_literal_and_constant_values() {
+        let c = calls(
+            "REPORT z.
+CONSTANTS c_infty TYPE c LENGTH 4 VALUE '0006'.
+START-OF-SELECTION.
+  CALL FUNCTION 'HR_INFOTYPE_OPERATION'
+    EXPORTING infty = c_infty number = lv_pernr operation = 'INS'
+    IMPORTING return = ls_ret
+    EXCEPTIONS OTHERS = 1.
+  PERFORM f USING 'it''s' lv.
+  lo->m( c_infty ).
+  CALL FUNCTION lv_name EXPORTING a = 1.",
+        );
+        let got: Vec<Vec<String>> = c
+            .iter()
+            .map(|c| {
+                c.arguments
+                    .iter()
+                    .map(|a| {
+                        format!(
+                            "{:?} {}{} {}{}",
+                            a.section,
+                            a.parameter.as_deref().unwrap_or(""),
+                            a.position.map(|p| format!("#{p}")).unwrap_or_default(),
+                            a.value,
+                            a.constant
+                                .as_deref()
+                                .map(|v| format!(" = {v}"))
+                                .unwrap_or_default()
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                vec![
+                    "Exporting infty c_infty = 0006",
+                    "Exporting number lv_pernr",
+                    "Exporting operation 'INS' = INS",
+                    "Importing return ls_ret",
+                    "Exceptions others 1 = 1",
+                ],
+                vec!["Using #0 'it''s' = it's", "Using #1 lv"],
+                vec!["Exporting #0 c_infty = 0006"],
+                vec![],
             ]
         );
     }

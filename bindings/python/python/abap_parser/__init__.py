@@ -145,10 +145,13 @@ class SourceOptions(TypedDict, total=False):
     the rows, each a list of values in the order of ``columns`` or a dict by
     column, or None when it cannot answer, which a note says. The tables:
     BADI_MAIN, BADI_IMPL, SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR,
-    SEOMETAREL, TFDIR and ENHINCINX; ``sql`` suits ADT's data preview.
-    Without it these lookups come only from ``src`` and ``adt``. ``cache``
-    holds what ``adt`` fetched, and which objects it does not have, not what
-    ``fetch`` or ``query`` return.
+    SEOMETAREL, TFDIR, ENHINCINX and DDLDEPENDENCY (up to 50 entities in one
+    query); ``sql`` suits ADT's data preview. Without it these lookups come
+    only from ``src`` and ``adt``. ``cache`` holds what ``adt`` fetched, and
+    which objects it does not have, not what ``fetch`` or ``query`` return:
+    one folder per system and client, named after the URL without its scheme,
+    port and path included, and the client, like ``sap_44300-100``, so
+    another URL to the same system starts an empty folder.
 
     ``follow`` limits which objects calls are followed into, see
     ``FollowOptions``. ``progress`` is called with ``{"loaded": n, "queued":
