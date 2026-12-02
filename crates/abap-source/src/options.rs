@@ -106,10 +106,10 @@ fn adt_provider(o: &AdtOptions, cache: Option<&str>) -> Result<Box<dyn SourcePro
                 })
                 .collect();
             let folder = format!("{host}-{}", o.client.as_deref().unwrap_or("default"));
-            Box::new(crate::CachedProvider::new(
-                PathBuf::from(dir).join(folder),
-                adt,
-            ))
+            let folder = PathBuf::from(dir).join(folder);
+            // the session setup too, so a warm run asks nothing
+            let adt = adt.with_setup_cache(&folder);
+            Box::new(crate::CachedProvider::new(folder, adt))
         }
         None => Box::new(adt),
     })

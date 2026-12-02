@@ -201,7 +201,8 @@ fn interface_implementations_from_the_system() {
 
 /// A system on SAP_BASIS 750 with the code of a folder: the call graph over
 /// ADT is the one of the folder, with one note that the code of
-/// enhancements cannot be read there.
+/// enhancements cannot be read there. A second run with the cache asks the
+/// system nothing, not even the session setup the note needs.
 #[test]
 fn basis_750_gives_the_graph_of_the_folder() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/abapgit/src");
@@ -230,9 +231,10 @@ fn basis_750_gives_the_graph_of_the_folder() {
         config,
     )
     .unwrap();
+    let work = temp_dir("adt-750");
     let options = ProviderOptions {
         src: Vec::new(),
-        cache: None,
+        cache: Some(work.join("cache").display().to_string()),
         adt: Some(AdtOptions {
             url: server.url().to_string(),
             user: "DEVELOPER".into(),
@@ -271,5 +273,12 @@ fn basis_750_gives_the_graph_of_the_folder() {
         graph.calls.len(),
         requests.len()
     );
+
+    let again = Workspace::new(options.build().unwrap()).call_graph(std::slice::from_ref(&root), 2);
+    assert_eq!(again.notes, graph.notes);
+    assert_eq!(again.calls, graph.calls);
+    let later: Vec<String> = server.requests()[requests.len()..].to_vec();
+    assert!(later.is_empty(), "{later:?}");
     drop(server);
+    let _ = std::fs::remove_dir_all(work);
 }
