@@ -55,6 +55,9 @@ pub struct Follow {
     /// domains, structures and tables, table types), each name asked once;
     /// 0 for none, then the types stay names; no limit when absent
     pub dictionary: Option<usize>,
+    /// load the test classes of classes too (`testclasses`, `CCAU`); test
+    /// code does not run in production, so they are left out by default
+    pub tests: bool,
 }
 
 impl Follow {
@@ -1271,6 +1274,7 @@ impl Workspace {
             ObjectKind::Clas => {
                 let parts: Vec<SourceRef> = ClassPart::ALL
                     .iter()
+                    .filter(|p| self.follow.tests || **p != ClassPart::TestClasses)
                     .map(|p| r.clone().with_part(*p))
                     .collect();
                 units.extend(parallel_map(&parts, |p| self.unit(p)).into_iter().flatten());
@@ -2322,6 +2326,42 @@ ENDFUNCTION.",
         );
     }
 
+    #[test]
+    fn test_classes_only_on_request() {
+        let provider = || {
+            let mut p = MemoryProvider::new();
+            p.insert(
+                SourceRef::class("ZCL_T"),
+                "CLASS zcl_t DEFINITION PUBLIC.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+ENDCLASS.",
+            );
+            p.insert(
+                SourceRef::class("ZCL_T").with_part(ClassPart::TestClasses),
+                "CLASS ltc DEFINITION FOR TESTING.
+  PRIVATE SECTION.
+    METHODS t FOR TESTING.
+ENDCLASS.
+CLASS ltc IMPLEMENTATION.
+  METHOD t.
+    DELETE FROM ztab.
+  ENDMETHOD.
+ENDCLASS.",
+            );
+            Box::new(p)
+        };
+        let parts = |tests: bool| -> usize {
+            let ws = Workspace::new(provider()).with_follow(Follow {
+                tests,
+                ..Follow::default()
+            });
+            ws.object(&SourceRef::class("ZCL_T")).unwrap().units.len()
+        };
+        assert_eq!(parts(false), 1);
+        assert_eq!(parts(true), 2);
+    }
+
     /// Fails like an SAP system for the root class.
     struct NoRootClass(MemoryProvider);
 
@@ -2538,6 +2578,7 @@ ENDCLASS."
             exclude: vec!["ZTEST*".into()],
             limit: None,
             dictionary: None,
+            tests: false,
         };
         assert!(f.allows("ZCL_X") && f.allows("/ABC/CL_Y"));
         assert!(!f.allows("ZTEST_X") && !f.allows("CL_GUI_ALV_GRID"));
@@ -2681,6 +2722,7 @@ START-OF-SELECTION.
             exclude: vec![],
             limit: None,
             dictionary: None,
+            tests: false,
         };
         let ws = Workspace::new(Box::new(report())).with_follow(follow.clone());
         let g = ws.call_graph(&[SourceRef::program("ZMAIN")], 1);

@@ -86,12 +86,15 @@ class FollowOptions(TypedDict, total=False):
     says how many were found and how many more were not loaded;
     ``dictionary``: at most this many dictionary lookups while typing and of
     the CDS data definitions of data sources, each name asked once, 0 for none; types not looked up stay names, the note
-    ``dictionary: ...`` says how many were not made."""
+    ``dictionary: ...`` says how many were not made; ``tests``: load the test
+    classes of classes too, left out by default as test code does not run in
+    production, also of the classes given."""
 
     include: List[str]
     exclude: List[str]
     limit: int
     dictionary: int
+    tests: bool
 
 
 CancelToken = _native.CancelToken
