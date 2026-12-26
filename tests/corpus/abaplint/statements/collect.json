@@ -13,5 +13,24 @@
   "abap": "collect foo into bar-moo assigning field-symbol(<foo>).",
   "expect": "match",
   "type": "Collect"
+ },
+ {
+  "abap": "COLLECT wa INTO itab REFERENCE INTO ref.",
+  "expect": "match",
+  "type": "Collect"
+ },
+ {
+  "abap": "COLLECT wa INTO itab REFERENCE INTO DATA(ref).",
+  "expect": "match",
+  "type": "Collect"
+ },
+ {
+  "abap": "COLLECT wa INTO itab ASSIGNING <fs> CASTING.",
+  "expect": "match",
+  "type": "Collect"
+ },
+ {
+  "abap": "COLLECT wa INTO itab ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "unknown"
  }
 ]

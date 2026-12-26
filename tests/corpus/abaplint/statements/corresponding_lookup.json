@@ -1,0 +1,52 @@
+[
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s-a = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s-a = s-b ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s-a = k s-b = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING k = s-a s-sub-b = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING KEY sk s-a = k s-b = s-b ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s-a = k MAPPING n = n EXCEPT k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s->a = k ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s-a(1) = k ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s- = k ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING s-a ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t MAPPING s-a = k ).",
+  "expect": "unknown"
+ }
+]

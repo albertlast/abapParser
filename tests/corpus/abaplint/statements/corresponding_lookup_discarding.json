@@ -1,0 +1,59 @@
+[
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING k = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING KEY sk k = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING k = k MAPPING n = n ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING k = k EXCEPT n ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING k = k MAPPING n = n EXCEPT k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( EXACT t DISCARDING DUPLICATES FROM w USING k = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES MAPPING n = n EXCEPT k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w USING k = k DISCARDING DUPLICATES ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t FROM w DISCARDING DUPLICATES USING k = k ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING k = k DISCARDING DUPLICATES ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = CORRESPONDING #( t DISCARDING DUPLICATES FROM w USING k = k ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v751"
+ }
+]

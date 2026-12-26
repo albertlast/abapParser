@@ -55,6 +55,15 @@
   "type": "CallTransaction"
  },
  {
+  "abap": "CALL TRANSACTION 'SE38' USING lt_bdc MODE 'N' UPDATE 'S' MESSAGES INTO lt_msg.",
+  "expect": "match",
+  "type": "CallTransaction"
+ },
+ {
+  "abap": "CALL TRANSACTION 'SE38' MODE 'N'.",
+  "expect": "unknown"
+ },
+ {
   "abap": "CALL TRANSACTION 'FOO' WITH AUTHORITY-CHECK.",
   "expect": "match",
   "type": "CallTransaction",

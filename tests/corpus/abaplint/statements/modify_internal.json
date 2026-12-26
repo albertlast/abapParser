@@ -25,6 +25,11 @@
   "type": "ModifyInternal"
  },
  {
+  "abap": "MODIFY lt_table TRANSPORTING field WHERE NOT NOT foo = bar.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
   "abap": "MODIFY lt_table INDEX sy-tabix TRANSPORTING node_id.",
   "expect": "match",
   "type": "ModifyInternal"
@@ -110,6 +115,31 @@
   "type": "ModifyInternal"
  },
  {
+  "abap": "MODIFY sdfsd INDEX sy-tabix USING KEY key FROM ls_sdf TRANSPORTING tra.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab INDEX 1 USING KEY s FROM wa.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab INDEX 1 USING KEY (lv_key) FROM wa TRANSPORTING flag.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab USING KEY s INDEX 1 FROM wa TRANSPORTING flag.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab USING KEY loop_key FROM wa TRANSPORTING flag.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
   "abap": "MODIFY sdf FROM sdsf USING KEY loop_key TRANSPORTING sort.",
   "expect": "match",
   "type": "ModifyInternal"
@@ -123,5 +153,112 @@
   "abap": "MODIFY lt_rows FROM VALUE #( )\n           TRANSPORTING field1 field2 field3 field4\n           WHERE key1 = ls_row-key1\n             AND key2 = ls_row-key2\n             AND key3 = ls_row-key3.",
   "expect": "match",
   "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa INDEX idx USING KEY (lv_key) TRANSPORTING flag.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa USING KEY ('PRIMARY_KEY') TRANSPORTING flag.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY TABLE itab FROM wa REFERENCE INTO ref.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa INDEX 1 REFERENCE INTO DATA(ref).",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa ASSIGNING <fs> INDEX 1.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa REFERENCE INTO ref INDEX 1.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa INDEX 1 ASSIGNING <fs> TRANSPORTING n.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab INDEX 1 ASSIGNING <fs> FROM wa.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab INDEX 1 FROM wa ASSIGNING <fs>.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY TABLE itab FROM wa ASSIGNING <fs> TRANSPORTING n.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY TABLE itab FROM wa REFERENCE INTO ref TRANSPORTING n.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa TRANSPORTING n ASSIGNING FIELD-SYMBOL(<fs>) WHERE n > 0.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY itab FROM wa TRANSPORTING n m REFERENCE INTO ref WHERE n > 0.",
+  "expect": "match",
+  "type": "ModifyInternal"
+ },
+ {
+  "abap": "MODIFY TABLE itab FROM wa ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "ModifyInternal",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "MODIFY itab FROM wa INDEX 1 ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "ModifyInternal",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "MODIFY itab FROM wa ASSIGNING <fs> ELSE UNASSIGN INDEX 1.",
+  "expect": "match",
+  "type": "ModifyInternal",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "MODIFY itab INDEX idx USING KEY FROM wa.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MODIFY itab FROM wa INDEX idx USING KEY TRANSPORTING flag.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MODIFY itab FROM wa INDEX idx USING KEY (lv_key TRANSPORTING flag.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MODIFY itab FROM wa TRANSPORTING n WHERE n = 1 ASSIGNING <fs>.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MODIFY itab FROM wa ASSIGNING <fs> REFERENCE INTO ref.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MODIFY itab INDEX 1 ASSIGNING <fs> FROM wa ASSIGNING <fs>.",
+  "expect": "unknown"
  }
 ]

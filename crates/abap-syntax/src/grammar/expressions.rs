@@ -1,6 +1,6 @@
 //! Expressions of the statement grammars.
 //!
-//! Generated from the statement matchers of abaplint 2.120.105
+//! Generated from the statement matchers of abaplint 2.120.154
 //! (<https://github.com/abaplint/abaplint>, MIT, Copyright (c) 2015 Lars Hvam)
 //! by tools/gen-grammar.mjs, maintained by hand since.
 
@@ -69,6 +69,7 @@ pub(crate) enum E {
     FieldAll,
     FieldAssignment,
     FieldChain,
+    FieldGroupName,
     FieldLength,
     FieldOffset,
     FieldSub,
@@ -89,9 +90,13 @@ pub(crate) enum E {
     FunctionExporting,
     FunctionExportingParameter,
     FunctionName,
+    FunctionParameterListT,
+    FunctionParameterName,
     FunctionParameters,
+    FunctionParameterT,
     IncludeName,
     InlineData,
+    InlineDataName,
     InlineField,
     InlineFieldDefinition,
     InlineFS,
@@ -153,6 +158,7 @@ pub(crate) enum E {
     ReceiveParameters,
     Redefinition,
     ReduceBody,
+    ReduceInitDefinition,
     ReduceNext,
     ReportName,
     Select,
@@ -275,6 +281,7 @@ pub(crate) enum E {
     TypeStructure,
     TypeTable,
     TypeTableKey,
+    UserCommand,
     Value,
     ValueBase,
     ValueBody,
@@ -365,7 +372,7 @@ pub(crate) enum E {
 }
 
 impl E {
-    pub(super) const ALL: [E; 350] = [
+    pub(super) const ALL: [E; 357] = [
         E::Abstract,
         E::AbstractMethods,
         E::AndReturn,
@@ -425,6 +432,7 @@ impl E {
         E::FieldAll,
         E::FieldAssignment,
         E::FieldChain,
+        E::FieldGroupName,
         E::FieldLength,
         E::FieldOffset,
         E::FieldSub,
@@ -445,9 +453,13 @@ impl E {
         E::FunctionExporting,
         E::FunctionExportingParameter,
         E::FunctionName,
+        E::FunctionParameterListT,
+        E::FunctionParameterName,
         E::FunctionParameters,
+        E::FunctionParameterT,
         E::IncludeName,
         E::InlineData,
+        E::InlineDataName,
         E::InlineField,
         E::InlineFieldDefinition,
         E::InlineFS,
@@ -509,6 +521,7 @@ impl E {
         E::ReceiveParameters,
         E::Redefinition,
         E::ReduceBody,
+        E::ReduceInitDefinition,
         E::ReduceNext,
         E::ReportName,
         E::Select,
@@ -631,6 +644,7 @@ impl E {
         E::TypeStructure,
         E::TypeTable,
         E::TypeTableKey,
+        E::UserCommand,
         E::Value,
         E::ValueBase,
         E::ValueBody,
@@ -781,6 +795,7 @@ pub(super) fn expression(e: E) -> Rule {
         E::FieldAll => field_all(),
         E::FieldAssignment => field_assignment(),
         E::FieldChain => field_chain(),
+        E::FieldGroupName => field_group_name(),
         E::FieldLength => field_length(),
         E::FieldOffset => field_offset(),
         E::FieldSub => field_sub(),
@@ -801,9 +816,13 @@ pub(super) fn expression(e: E) -> Rule {
         E::FunctionExporting => function_exporting(),
         E::FunctionExportingParameter => function_exporting_parameter(),
         E::FunctionName => function_name(),
+        E::FunctionParameterListT => function_parameter_list_t(),
+        E::FunctionParameterName => function_parameter_name(),
         E::FunctionParameters => function_parameters(),
+        E::FunctionParameterT => function_parameter_t(),
         E::IncludeName => include_name(),
         E::InlineData => inline_data(),
+        E::InlineDataName => inline_data_name(),
         E::InlineField => inline_field(),
         E::InlineFieldDefinition => inline_field_definition(),
         E::InlineFS => inline_fs(),
@@ -865,6 +884,7 @@ pub(super) fn expression(e: E) -> Rule {
         E::ReceiveParameters => receive_parameters(),
         E::Redefinition => redefinition(),
         E::ReduceBody => reduce_body(),
+        E::ReduceInitDefinition => reduce_init_definition(),
         E::ReduceNext => reduce_next(),
         E::ReportName => report_name(),
         E::Select => select(),
@@ -987,6 +1007,7 @@ pub(super) fn expression(e: E) -> Rule {
         E::TypeStructure => type_structure(),
         E::TypeTable => type_table(),
         E::TypeTableKey => type_table_key(),
+        E::UserCommand => user_command(),
         E::Value => value(),
         E::ValueBase => value_base(),
         E::ValueBody => value_body(),
@@ -1178,7 +1199,7 @@ fn color() -> Rule {
 
 fn compare() -> Rule {
     seq!(
-        opt("NOT"),
+        star("NOT"),
         alt_prio!(
             seq!(
                 E::Source,
@@ -1211,7 +1232,7 @@ fn compare() -> Rule {
                     )
                 )
             ),
-            ver("7.40 SP08", E::MethodCallChain),
+            E::MethodCallChain,
             seq!(E::SourceFieldSymbolChain, "IS", opt_prio("NOT"), "ASSIGNED")
         )
     )
@@ -1254,7 +1275,7 @@ fn component_chain_simple() -> Rule {
 
 fn component_compare() -> Rule {
     seq!(
-        opt("NOT"),
+        star("NOT"),
         seq!(
             // SAP `abaploop_table_line`: obsolete `TABLE LINE` for
             // `table_line`, outside of classes
@@ -1312,17 +1333,32 @@ fn component_compare_single() -> Rule {
 /// EQUIV joins logical expressions there too.
 fn component_cond() -> Rule {
     seq!(
-        alt!(E::ComponentCompare, E::ComponentCondSub),
-        star(seq!(
-            alt!("AND", "OR", ver("7.02", "EQUIV")),
-            alt!(E::ComponentCompare, E::ComponentCondSub)
+        seq!(
+            alt!(E::ComponentCompare, E::ComponentCondSub),
+            star(seq!(
+                alt!("AND", "OR"),
+                alt!(E::ComponentCompare, E::ComponentCondSub)
+            ))
+        ),
+        opt_prio(ver(
+            "7.02",
+            seq!(
+                "EQUIV",
+                seq!(
+                    alt!(E::ComponentCompare, E::ComponentCondSub),
+                    star(seq!(
+                        alt!("AND", "OR"),
+                        alt!(E::ComponentCompare, E::ComponentCondSub)
+                    ))
+                )
+            )
         ))
     )
 }
 
 fn component_cond_sub() -> Rule {
     seq!(
-        opt("NOT"),
+        star("NOT"),
         Tok::WParenLeftW,
         E::ComponentCond,
         alt_prio!(Tok::WParenRightW, Tok::ParenRightW)
@@ -1363,15 +1399,18 @@ fn cond_body() -> Rule {
             "WHEN",
             alt_prio!(E::Cond, E::Source),
             "THEN",
-            alt_prio!(E::Throw, E::Source)
+            seq!(opt_prio(E::Let), alt_prio!(E::Throw, E::Source))
         )),
-        opt_prio(seq!("ELSE", alt_prio!(E::Throw, E::Source)))
+        opt_prio(seq!(
+            "ELSE",
+            seq!(opt_prio(E::Let), alt_prio!(E::Throw, E::Source))
+        ))
     )
 }
 
 fn cond_sub() -> Rule {
     seq!(
-        opt_prio("NOT"),
+        star_prio("NOT"),
         alt_prio!(Tok::WParenLeftW, Tok::WParenLeft),
         E::Cond,
         alt_prio!(Tok::WParenRightW, Tok::ParenRightW)
@@ -1380,8 +1419,8 @@ fn cond_sub() -> Rule {
 
 fn constant() -> Rule {
     alt_prio!(
-        E::TextElementString,
         E::ConcatenatedConstant,
+        E::TextElementString,
         E::ConstantString,
         E::Integer
     )
@@ -1405,18 +1444,28 @@ fn conv_body() -> Rule {
 
 fn corresponding_body() -> Rule {
     seq!(
-        opt_prio("DEEP"),
+        opt(alt!(
+            seq!("EXACT", opt_prio("DEEP")),
+            seq!("DEEP", opt_prio("EXACT"))
+        )),
         opt_prio(E::CorrespondingBodyBase),
         E::Source,
+        opt_prio(ver("7.51", "DISCARDING DUPLICATES")),
         // SAP `abencorresponding_constr_using`: a lookup table
         opt_prio(seq!(
             "FROM",
             E::Source,
             "USING",
             opt_prio(seq!("KEY", E::SimpleName)),
-            plus(seq!(E::ComponentChainSimple, "=", E::ComponentChainSimple))
+            plus(seq!(
+                seq!(
+                    E::ComponentName,
+                    star_prio(seq!(Tok::Dash, E::ComponentName))
+                ),
+                "=",
+                E::ComponentChain
+            ))
         )),
-        opt_prio(ver("7.51", "DISCARDING DUPLICATES")),
         opt_prio(E::CorrespondingBodyMapping),
         opt_prio("CHANGING CONTROL"),
         opt_prio(seq!("MAPPING FROM ENTITY", opt_prio("USING CONTROL"))),
@@ -1437,7 +1486,61 @@ fn corresponding_body_base() -> Rule {
 fn corresponding_body_mapping() -> Rule {
     seq!(
         "MAPPING",
-        plus(seq!(E::ComponentName, "=", E::ComponentChain))
+        plus(alt_prio!(
+            seq!(
+                E::ComponentName,
+                "=",
+                E::ComponentChain,
+                ver("7.51", "DISCARDING DUPLICATES")
+            ),
+            seq!(
+                E::ComponentName,
+                "=",
+                alt_prio!(
+                    ver("7.58", seq!("DEFAULT", E::Source)),
+                    seq!(
+                        E::ComponentChain,
+                        opt_prio(ver("7.58", seq!("DEFAULT", E::Source)))
+                    )
+                )
+            ),
+            seq!(
+                Tok::WParenLeftW,
+                alt_prio!(
+                    seq!(
+                        seq!(
+                            E::ComponentName,
+                            "=",
+                            E::ComponentChain,
+                            ver("7.51", "DISCARDING DUPLICATES")
+                        ),
+                        alt_prio!(
+                            seq!(
+                                E::CorrespondingBodyMapping,
+                                opt_prio(seq!("EXCEPT", alt!(plus(E::Field), "*")))
+                            ),
+                            seq!("EXCEPT", alt!(plus(E::Field), "*"))
+                        )
+                    ),
+                    seq!(
+                        seq!(
+                            E::ComponentName,
+                            "=",
+                            alt_prio!(
+                                ver("7.58", seq!("DEFAULT", E::Source)),
+                                seq!(
+                                    E::ComponentChain,
+                                    opt_prio(ver("7.58", seq!("DEFAULT", E::Source)))
+                                )
+                            )
+                        ),
+                        opt_prio(E::CorrespondingBodyMapping),
+                        opt_prio(seq!("EXCEPT", alt!(plus(E::Field), "*")))
+                    )
+                ),
+                Tok::WParenRightW
+            )
+        ))
     )
 }
 
@@ -1531,7 +1634,11 @@ fn destination() -> Rule {
 fn dynamic() -> Rule {
     seq!(
         alt_prio!(Tok::WParenLeft, Tok::ParenLeft),
-        alt_prio!(E::FieldChain, E::Constant),
+        alt_prio!(
+            E::FieldChain,
+            E::Constant,
+            seq!(alt_prio!(Tok::Dash, Tok::Plus), E::Integer)
+        ),
         alt_prio!(Tok::ParenRightW, Tok::ParenRight)
     )
 }
@@ -1562,11 +1669,14 @@ fn event_name() -> Rule {
 }
 
 fn exception_name() -> Rule {
-    seq!(E::Field, star_prio(seq!(Tok::Dash, E::Field)))
+    alt_prio!(
+        seq!(E::Field, star_prio(seq!(Tok::Dash, E::Field))),
+        not_in(Lang::Cloud, re(r"^\d+$"))
+    )
 }
 
 fn field() -> Rule {
-    re(r"^[&_!?]?\*?\w*(\/\w+\/)?\d*[a-zA-Z_%\$][\w\*%\$\?#]*(~\w+)?$")
+    re(r"^[&_!?]?\*?\w*(\/\w+\/)?\d*[a-zA-Z_%\$][\w\*%\$\?#]*(~\w+)?>?$")
 }
 
 fn field_all() -> Rule {
@@ -1606,7 +1716,7 @@ fn field_chain() -> Rule {
         star(alt_prio!(
             E::Dereference,
             ver(
-                "7.57",
+                "7.56",
                 seq!(
                     Tok::InstanceArrow,
                     Tok::ParenLeft,
@@ -1637,6 +1747,10 @@ fn field_chain() -> Rule {
             opt_prio(E::FieldLength)
         )
     )
+}
+
+fn field_group_name() -> Rule {
+    seq!(E::Field, star_prio(seq!(Tok::Dash, E::Field)))
 }
 
 fn field_length() -> Rule {
@@ -1683,8 +1797,11 @@ fn filter_body() -> Rule {
         E::Source,
         opt_prio(ver("7.52", seq!("USING KEY", E::SimpleName))),
         opt_prio("EXCEPT"),
-        opt_prio(per!(
-            seq!("IN", E::Source),
+        opt_prio(alt_prio!(
+            seq!(
+                seq!("IN", E::Source),
+                opt_prio(seq!("USING KEY", E::SimpleName))
+            ),
             seq!("USING KEY", E::SimpleName)
         )),
         seq!("WHERE", E::ComponentCond)
@@ -1712,10 +1829,36 @@ fn for_() -> Rule {
                 ),
                 seq!(
                     E::InlineLoopDefinition,
-                    opt_prio(seq!("FROM", E::Source)),
-                    opt_prio(seq!("TO", E::Source)),
-                    // SAP `abenfor_cond`: STEP, WHERE ( log_exp ) | (cond_syntax)
-                    opt_prio(ver("7.57", seq!("STEP", E::Source))),
+                    opt_prio(alt_prio!(
+                        seq!(
+                            seq!("FROM", E::Source),
+                            opt_prio(per!(
+                                seq!("TO", E::Source),
+                                ver("7.57", seq!("STEP", E::Source)),
+                                seq!("INDEX INTO", E::TargetField),
+                                seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
+                            ))
+                        ),
+                        seq!(
+                            seq!("TO", E::Source),
+                            opt_prio(per!(
+                                seq!("FROM", E::Source),
+                                ver("7.57", seq!("STEP", E::Source)),
+                                seq!("INDEX INTO", E::TargetField),
+                                seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
+                            ))
+                        ),
+                        seq!(
+                            ver("7.57", seq!("STEP", E::Source)),
+                            opt_prio(per!(
+                                seq!("FROM", E::Source),
+                                seq!("TO", E::Source),
+                                seq!("INDEX INTO", E::TargetField),
+                                seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
+                            ))
+                        )
+                    )),
+                    // SAP `abenfor_cond`: WHERE ( log_exp ) | (cond_syntax)
                     opt_prio(seq!(
                         "WHERE",
                         alt_prio!(
@@ -1728,17 +1871,26 @@ fn for_() -> Rule {
                     "7.40 SP08",
                     seq!(
                         "GROUPS",
-                        alt!(E::TargetField, E::TargetFieldSymbol),
+                        opt(alt!(E::TargetField, E::TargetFieldSymbol)),
                         "OF",
                         alt!(E::TargetField, E::TargetFieldSymbol),
                         "IN",
+                        opt("GROUP"),
                         E::Source,
-                        opt_prio(seq!(
+                        opt_prio(per!(
+                            seq!("INDEX INTO", E::TargetField),
+                            seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic)),
+                            seq!("FROM", E::Source),
+                            seq!("TO", E::Source),
+                            ver("7.57", seq!("STEP", E::Source))
+                        )),
+                        opt_prio(seq!("WHERE (", E::ComponentCond, ")")),
+                        seq!(
                             "GROUP BY",
-                            alt!(E::FieldChain, seq!("(", plus(E::LoopGroupByComponent), ")")),
+                            alt!(E::Source, seq!("(", plus(E::LoopGroupByComponent), ")")),
                             opt(seq!(alt!("ASCENDING", "DESCENDING"), opt("AS TEXT"))),
                             opt("WITHOUT MEMBERS")
-                        ))
+                        )
                     )
                 )
             ),
@@ -1786,7 +1938,13 @@ fn form_param_type() -> Rule {
                         alt!("STANDARD", "HASHED", "INDEX", "SORTED", "ANY"),
                         "TABLE"
                     ),
-                    opt_prio(seq!("OF", alt_prio!(seq!("REF TO", fail()), E::TypeName))),
+                    opt_prio(seq!(
+                        "OF",
+                        alt_prio!(
+                            seq!("REF TO", fail()),
+                            seq!(E::TypeName, seq!("WITH", fail()))
+                        )
+                    )),
                     opt_prio(seq!("WITH", fail()))
                 ),
                 ver("8.16", seq!("ANY", "STRUCTURE")),
@@ -1844,7 +2002,7 @@ fn function_exporting() -> Rule {
 
 fn function_exporting_parameter() -> Rule {
     seq!(
-        E::ParameterName,
+        E::FunctionParameterName,
         "=",
         alt_prio!(ver("7.40 SP02", E::Source), E::SimpleSource3)
     )
@@ -1854,14 +2012,32 @@ fn function_name() -> Rule {
     alt_prio!(E::Constant, E::FieldChain)
 }
 
+fn function_parameter_list_t() -> Rule {
+    plus(E::FunctionParameterT)
+}
+
+fn function_parameter_name() -> Rule {
+    seq!(
+        re(r"^[&_!]?\*?\w*(\/\w+\/)?\d*[a-zA-Z_%\$][\w\*%\$\?]*(~\w+)?$"),
+        star_prio(seq!(
+            Tok::Dash,
+            re(r"^[&_!]?\*?\w*(\/\w+\/)?\d*[a-zA-Z_%\$][\w\*%\$\?]*(~\w+)?$")
+        ))
+    )
+}
+
 fn function_parameters() -> Rule {
     seq!(
         opt_prio(seq!("EXPORTING", E::FunctionExporting)),
-        opt_prio(seq!("IMPORTING", E::ParameterListT)),
-        opt_prio(seq!("TABLES", E::ParameterListT)),
-        opt_prio(seq!("CHANGING", E::ParameterListT)),
+        opt_prio(seq!("IMPORTING", E::FunctionParameterListT)),
+        opt_prio(seq!("TABLES", E::FunctionParameterListT)),
+        opt_prio(seq!("CHANGING", E::FunctionParameterListT)),
         opt_prio(seq!("EXCEPTIONS", E::ParameterListExceptions))
     )
+}
+
+fn function_parameter_t() -> Rule {
+    seq!(E::FunctionParameterName, "=", E::Target)
 }
 
 fn include_name() -> Rule {
@@ -1879,7 +2055,7 @@ fn inline_data() -> Rule {
             seq!(
                 "DATA",
                 Tok::ParenLeft,
-                E::TargetField,
+                alt_prio!(E::InlineDataName, E::TargetField),
                 alt_prio!(Tok::ParenRightW, Tok::ParenRight)
             )
         ),
@@ -1888,11 +2064,15 @@ fn inline_data() -> Rule {
             seq!(
                 "FINAL",
                 Tok::ParenLeft,
-                E::TargetField,
+                alt_prio!(E::InlineDataName, E::TargetField),
                 alt_prio!(Tok::ParenRightW, Tok::ParenRight)
             )
         )
     )
+}
+
+fn inline_data_name() -> Rule {
+    seq!(E::Field, plus_prio(seq!(Tok::Dash, E::ComponentName)))
 }
 
 fn inline_field() -> Rule {
@@ -1900,10 +2080,7 @@ fn inline_field() -> Rule {
 }
 
 fn inline_field_definition() -> Rule {
-    alt_prio!(
-        seq!(alt_prio!(E::Field, E::FieldSymbol), "=", E::Source),
-        seq!(E::Field, "TYPE", E::TypeName)
-    )
+    seq!(alt_prio!(E::Field, E::FieldSymbol), "=", E::Source)
 }
 
 fn inline_fs() -> Rule {
@@ -1924,16 +2101,21 @@ fn inline_loop_definition() -> Rule {
         "IN",
         opt("GROUP"),
         E::Source,
-        opt_prio(seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))),
-        opt_prio(seq!("INDEX INTO", E::TargetField))
+        opt_prio(alt_prio!(
+            seq!(
+                seq!("INDEX INTO", E::TargetField),
+                opt_prio(seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic)))
+            ),
+            seq!(
+                seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic)),
+                opt_prio(seq!("INDEX INTO", E::TargetField))
+            )
+        ))
     )
 }
 
 fn integer() -> Rule {
-    seq!(
-        opt_prio(alt_prio!(Tok::WDash, Tok::WDashW, Tok::WPlus)),
-        re(r"^\d+$")
-    )
+    seq!(opt_prio(alt_prio!(Tok::WDash, Tok::WPlus)), re(r"^\d+$"))
 }
 
 fn interface_name() -> Rule {
@@ -2009,11 +2191,14 @@ fn loop_source() -> Rule {
 fn loop_target() -> Rule {
     alt!(
         seq!(
-            alt!(
-                seq!(opt("REFERENCE"), "INTO", E::Target),
-                seq!("ASSIGNING", E::FSTarget)
-            ),
+            seq!(opt("REFERENCE"), "INTO", E::Target),
             opt_prio("CASTING")
+        ),
+        seq!(
+            "ASSIGNING",
+            E::FSTarget,
+            opt_prio("CASTING"),
+            opt_prio(ver("7.57", "ELSE UNASSIGN"))
         ),
         "TRANSPORTING NO FIELDS"
     )
@@ -2223,7 +2408,7 @@ fn method_def_returning() -> Rule {
 }
 
 fn method_name() -> Rule {
-    re(r"^(\/\w+\/)?\w+(~\w+)?$")
+    re(r"^!?(\/\w+\/)?\w+(~\w+)?$")
 }
 
 fn method_param() -> Rule {
@@ -2301,20 +2486,19 @@ fn new_object() -> Rule {
             "NEW",
             E::TypeNameOrInfer,
             Tok::ParenLeftW,
-            // SAP `abennew_constructor_params_struct`: [let_exp] [BASE dobj]
-            opt_prio(E::Let),
-            opt_prio(seq!("BASE", E::Source)),
-            opt_prio(alt!(
-                E::Source,
-                E::ParameterListS,
-                plus(seq!(Tok::WParenLeftW, E::Source, Tok::WParenRightW)),
-                plus(seq!(
-                    Tok::WParenLeftW,
-                    plus(E::FieldAssignment),
-                    Tok::WParenRightW
-                ))
-            )),
-            ")"
+            alt_prio!(
+                seq!(
+                    opt_prio(E::Let),
+                    alt_prio!(")", seq!(E::ParameterListS, ")"), seq!(E::Source, ")"))
+                ),
+                seq!(
+                    opt_prio(E::Let),
+                    opt_prio(E::ValueBase),
+                    star_prio(E::For),
+                    plus_prio(alt_prio!(E::FieldAssignment, E::ValueBodyLine)),
+                    ")"
+                )
+            )
         ),
     )
 }
@@ -2335,7 +2519,8 @@ fn parameter_exception() -> Rule {
         alt_prio!(
             "OTHERS",
             seq!(E::ParameterName, Tok::Dash, E::ComponentName),
-            E::ParameterName
+            E::ParameterName,
+            not_in(Lang::Cloud, re(r"^\d+$"))
         ),
         opt_prio(seq!(
             "=",
@@ -2425,7 +2610,12 @@ fn raise_with() -> Rule {
 
 fn read_table_target() -> Rule {
     alt_prio!(
-        seq!("ASSIGNING", E::FSTarget),
+        seq!(
+            "ASSIGNING",
+            E::FSTarget,
+            opt_prio("CASTING"),
+            opt_prio(ver("7.57", "ELSE UNASSIGN"))
+        ),
         seq!(opt_prio("REFERENCE"), "INTO", E::Target),
         "TRANSPORTING NO FIELDS"
     )
@@ -2451,9 +2641,16 @@ fn redefinition() -> Rule {
 fn reduce_body() -> Rule {
     seq!(
         opt(E::Let),
-        seq!("INIT", plus(E::InlineFieldDefinition)),
+        seq!("INIT", plus(E::ReduceInitDefinition)),
         plus(E::For),
         E::ReduceNext
+    )
+}
+
+fn reduce_init_definition() -> Rule {
+    alt_prio!(
+        seq!(alt_prio!(E::Field, E::FieldSymbol), "=", E::Source),
+        seq!(alt_prio!(E::Field, E::FieldSymbol), "TYPE", E::TypeName)
     )
 }
 
@@ -2604,7 +2801,8 @@ fn select() -> Rule {
                                             opt_prio(ver("7.52", E::SQLExtendedResult)),
                                             opt_prio(ver("7.50", E::SQLCreating))
                                         )),
-                                        opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection))
+                                        opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
+                                        opt_prio(ver("7.58", E::SQLPrivilegedAccess))
                                     )
                                 )
                             )
@@ -2680,7 +2878,8 @@ fn select() -> Rule {
                                                 opt_prio(ver("7.52", E::SQLExtendedResult)),
                                                 opt_prio(ver("7.50", E::SQLCreating))
                                             )),
-                                            opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection))
+                                            opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
+                                            opt_prio(ver("7.58", E::SQLPrivilegedAccess))
                                         )
                                     )
                                 )
@@ -2738,11 +2937,7 @@ fn select() -> Rule {
                                     opt_prio(E::SQLForAllEntries),
                                     opt_prio(seq!("WHERE", E::SQLCond)),
                                     seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
-                                    opt_prio(seq!(
-                                        E::SQLOrderBy,
-                                        opt_prio(E::SQLUpTo),
-                                        opt_prio(ver("7.51", E::SQLOffset))
-                                    )),
+                                    opt_prio(E::SQLOrderBy),
                                     seq!(
                                         opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
                                         opt_prio(E::SQLHints),
@@ -2765,11 +2960,7 @@ fn select() -> Rule {
                                     opt_prio(ver("7.51", E::SQLOffset)),
                                     opt_prio(seq!("WHERE", E::SQLCond)),
                                     seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
-                                    opt_prio(seq!(
-                                        E::SQLOrderBy,
-                                        opt_prio(E::SQLUpTo),
-                                        opt_prio(ver("7.51", E::SQLOffset))
-                                    )),
+                                    opt_prio(E::SQLOrderBy),
                                     seq!(
                                         opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
                                         opt_prio(E::SQLHints),
@@ -2782,11 +2973,7 @@ fn select() -> Rule {
                                     opt_prio(E::SQLForAllEntries),
                                     opt_prio(seq!("WHERE", E::SQLCond)),
                                     seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
-                                    opt_prio(seq!(
-                                        E::SQLOrderBy,
-                                        opt_prio(E::SQLUpTo),
-                                        opt_prio(ver("7.51", E::SQLOffset))
-                                    )),
+                                    opt_prio(E::SQLOrderBy),
                                     seq!(
                                         opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
                                         opt_prio(E::SQLHints),
@@ -2803,9 +2990,18 @@ fn select() -> Rule {
                                                 ),
                                                 opt_prio(E::SQLPackageSize),
                                                 opt_prio(E::SQLBypassingBuffer),
-                                                opt_prio(E::SQLUpTo),
-                                                opt_prio(E::SQLBypassingBuffer),
-                                                opt_prio(ver("7.51", E::SQLOffset)),
+                                                alt_prio!(
+                                                    seq!(
+                                                        ver("7.51", E::SQLOffset),
+                                                        opt_prio(E::SQLBypassingBuffer),
+                                                        E::SQLUpTo
+                                                    ),
+                                                    seq!(
+                                                        opt_prio(E::SQLUpTo),
+                                                        opt_prio(E::SQLBypassingBuffer),
+                                                        opt_prio(ver("7.51", E::SQLOffset))
+                                                    )
+                                                ),
                                                 opt_prio(E::SQLOrderBy)
                                             ),
                                             seq!(
@@ -2815,11 +3011,21 @@ fn select() -> Rule {
                                                     opt_prio(ver("7.50", E::SQLCreating))
                                                 ),
                                                 opt_prio(E::SQLBypassingBuffer),
-                                                opt_prio(E::SQLUpTo),
-                                                opt_prio(E::SQLBypassingBuffer),
-                                                opt_prio(ver("7.51", E::SQLOffset))
+                                                alt_prio!(
+                                                    seq!(
+                                                        ver("7.51", E::SQLOffset),
+                                                        opt_prio(E::SQLBypassingBuffer),
+                                                        E::SQLUpTo
+                                                    ),
+                                                    seq!(
+                                                        opt_prio(E::SQLUpTo),
+                                                        opt_prio(E::SQLBypassingBuffer),
+                                                        opt_prio(ver("7.51", E::SQLOffset))
+                                                    )
+                                                )
                                             )
                                         )),
+                                        opt_prio(ver("7.58", E::SQLPrivilegedAccess)),
                                         opt_prio(E::SQLOptions)
                                     )
                                 )
@@ -3027,7 +3233,7 @@ fn source() -> Rule {
                     E::TypeNameOrInfer,
                     Tok::ParenLeftW,
                     E::Source,
-                    opt_prio("OPTIONAL"),
+                    opt_prio(alt_prio!("OPTIONAL", seq!("DEFAULT", E::Source))),
                     Tok::WParenRightW
                 )
             ),
@@ -3081,6 +3287,7 @@ fn source() -> Rule {
                     "EXACT",
                     E::TypeNameOrInfer,
                     Tok::ParenLeftW,
+                    opt_prio(E::Let),
                     E::Source,
                     Tok::WParenRightW,
                     opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
@@ -3109,7 +3316,100 @@ fn source() -> Rule {
                 )
             ),
             seq!(
-                opt_prio(alt_prio!(Tok::WPlus, "BIT-NOT")),
+                plus_prio("BIT-NOT"),
+                alt_prio!(
+                    ver(
+                        "7.40 SP08",
+                        seq!(
+                            "FILTER",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            E::FilterBody,
+                            Tok::WParenRightW
+                        )
+                    ),
+                    ver(
+                        "7.40 SP05",
+                        seq!(
+                            "CORRESPONDING",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            E::CorrespondingBody,
+                            Tok::WParenRightW,
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    ),
+                    ver(
+                        "7.40 SP02",
+                        seq!(
+                            "CONV",
+                            E::TypeNameOrInfer,
+                            alt_prio!(Tok::ParenLeft, Tok::ParenLeftW),
+                            E::ConvBody,
+                            alt_prio!(Tok::ParenRightW, Tok::WParenRightW),
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    ),
+                    ver(
+                        "7.40 SP02",
+                        seq!(
+                            "VALUE",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            E::ValueBody,
+                            alt_prio!(Tok::ParenRightW, Tok::WParenRightW),
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    ),
+                    ver(
+                        "7.40 SP02",
+                        seq!(
+                            "COND",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            E::CondBody,
+                            alt_prio!(Tok::ParenRightW, Tok::WParenRightW),
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    ),
+                    ver(
+                        "7.40 SP02",
+                        seq!(
+                            "EXACT",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            opt_prio(E::Let),
+                            E::Source,
+                            Tok::WParenRightW,
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    ),
+                    ver(
+                        "7.40 SP02",
+                        seq!(
+                            "SWITCH",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            E::SwitchBody,
+                            alt_prio!(Tok::ParenRightW, Tok::WParenRightW),
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    ),
+                    ver(
+                        "7.40 SP08",
+                        seq!(
+                            "REDUCE",
+                            E::TypeNameOrInfer,
+                            Tok::ParenLeftW,
+                            E::ReduceBody,
+                            Tok::WParenRightW,
+                            opt_prio(seq!(alt_prio!("&", "&&", E::ArithOperator), E::Source))
+                        )
+                    )
+                )
+            ),
+            seq!(
+                opt_prio(alt_prio!(Tok::WPlus, plus_prio("BIT-NOT"))),
                 alt_prio!(
                     E::Constant,
                     E::StringTemplate,
@@ -3119,6 +3419,33 @@ fn source() -> Rule {
                         Tok::ParenLeftW,
                         E::Cond,
                         ")"
+                    ),
+                    ver(
+                        "7.02",
+                        seq!(
+                            "BOOLX",
+                            Tok::ParenLeftW,
+                            alt_prio!(
+                                seq!(
+                                    seq!("BOOL", "=", E::Cond),
+                                    opt_prio(seq!("BIT", "=", E::Source))
+                                ),
+                                seq!(seq!("BIT", "=", E::Source), seq!("BOOL", "=", E::Cond))
+                            ),
+                            ")"
+                        )
+                    ),
+                    ver(
+                        "7.02",
+                        seq!(
+                            "BIT",
+                            Tok::Dash,
+                            "SET",
+                            Tok::ParenLeftW,
+                            opt_prio(seq!("VAL", "=")),
+                            E::Source,
+                            ")"
+                        )
                     ),
                     seq!(E::Cast, E::Dereference),
                     seq!(
@@ -3131,7 +3458,7 @@ fn source() -> Rule {
                         star(seq!(
                             alt_prio!(
                                 ver(
-                                    "7.57",
+                                    "7.56",
                                     seq!(
                                         Tok::InstanceArrow,
                                         Tok::ParenLeft,
@@ -3647,23 +3974,116 @@ fn sql_compare() -> Rule {
                 E::SQLCase,
                 E::SQLAggregation,
                 E::SQLFunction,
-                E::ConstantString,
+                seq!(
+                    E::ConstantString,
+                    opt_prio(ver(
+                        "7.50",
+                        plus_prio(alt_prio!(
+                            seq!(
+                                alt_prio!(
+                                    "+",
+                                    alt_prio!(Tok::WDashW, Tok::WDash, Tok::DashW),
+                                    "*",
+                                    "/"
+                                ),
+                                E::SQLFieldName
+                            ),
+                            seq!(
+                                "&&",
+                                alt_prio!(
+                                    E::SQLFieldName,
+                                    E::ConstantString,
+                                    ver(
+                                        "7.40 SP05",
+                                        seq!(
+                                            Tok::WAt,
+                                            alt_prio!(
+                                                E::SimpleSource3,
+                                                seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        ))
+                    ))
+                ),
                 seq!(
                     alt_prio!(E::SQLPathForColumn, E::SQLAliasField, E::SQLFieldName),
                     opt_prio(ver(
                         "7.50",
-                        plus_prio(seq!(alt_prio!("+", "-", "*", "/"), E::SQLFieldName))
+                        plus_prio(alt_prio!(
+                            seq!(
+                                alt_prio!(
+                                    "+",
+                                    alt_prio!(Tok::WDashW, Tok::WDash, Tok::DashW),
+                                    "*",
+                                    "/"
+                                ),
+                                E::SQLFieldName
+                            ),
+                            seq!(
+                                "&&",
+                                alt_prio!(
+                                    E::SQLFieldName,
+                                    E::ConstantString,
+                                    ver(
+                                        "7.40 SP05",
+                                        seq!(
+                                            Tok::WAt,
+                                            alt_prio!(
+                                                E::SimpleSource3,
+                                                seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        ))
                     ))
                 ),
-                ver(
-                    "7.40 SP05",
-                    seq!(
-                        Tok::WAt,
-                        alt_prio!(
-                            E::SimpleSource3,
-                            seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                seq!(
+                    ver(
+                        "7.40 SP05",
+                        seq!(
+                            Tok::WAt,
+                            alt_prio!(
+                                E::SimpleSource3,
+                                seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                            )
                         )
-                    )
+                    ),
+                    opt_prio(ver(
+                        "7.50",
+                        plus_prio(alt_prio!(
+                            seq!(
+                                alt_prio!(
+                                    "+",
+                                    alt_prio!(Tok::WDashW, Tok::WDash, Tok::DashW),
+                                    "*",
+                                    "/"
+                                ),
+                                E::SQLFieldName
+                            ),
+                            seq!(
+                                "&&",
+                                alt_prio!(
+                                    E::SQLFieldName,
+                                    E::ConstantString,
+                                    ver(
+                                        "7.40 SP05",
+                                        seq!(
+                                            Tok::WAt,
+                                            alt_prio!(
+                                                E::SimpleSource3,
+                                                seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        ))
+                    ))
                 )
             ),
             alt_prio!(
@@ -3746,13 +4166,25 @@ fn sql_compare() -> Rule {
                             )
                         ),
                         E::SQLCase,
+                        ver(
+                            "7.55",
+                            seq!(Tok::WParenLeftW, E::SQLCase, Tok::WParenRightW)
+                        ),
                         E::SQLAggregation,
                         E::SQLFunction,
                         seq!(
                             E::SQLSource,
                             opt_prio(ver(
                                 "7.50",
-                                plus_prio(seq!(alt_prio!("+", "-", "*", "/"), E::SQLFieldName))
+                                plus_prio(seq!(
+                                    alt_prio!(
+                                        "+",
+                                        alt_prio!(Tok::WDashW, Tok::WDash, Tok::DashW),
+                                        "*",
+                                        "/"
+                                    ),
+                                    E::SQLFieldName
+                                ))
                             ))
                         )
                     )
@@ -4038,6 +4470,12 @@ fn sql_field_list() -> Rule {
                                 E::SQLFieldName,
                                 alt_prio!(Tok::WParenRightW, Tok::WParenRight),
                                 opt_prio(seq!("AS", E::SQLAsName))
+                            ),
+                            seq!(
+                                Tok::ParenLeftW,
+                                E::SQLField,
+                                Tok::WParenRightW,
+                                opt_prio(seq!("AS", E::SQLAsName))
                             )
                         )
                     ))
@@ -4067,28 +4505,30 @@ fn sql_field_list_loop_greedy() -> Rule {
 }
 
 fn sql_field_name() -> Rule {
-    re_not(
-        r"(?i)^(\/\w+\/)?(\*?\w+~(\/\w+\/)?(\w+|\*)|\w+)$",
-        &[
-            "FROM",
-            "INTO",
-            "HAVING",
-            "FOR",
-            "DISTINCT",
-            "UNION",
-            "INTERSECT",
-            "EXCEPT",
-            "NOT",
-            "WHEN",
-            "CASE",
-            "AS",
-            "APPENDING",
-            "WHERE",
-            "CONNECTION",
-            "EXISTS",
-            "INSERT",
-            "MODIFY",
-        ],
+    alt_prio!(
+        seq!(Tok::WPlus, re(r"(?i)^\w+~(\/\w+\/)?(\w+|\*)$")),
+        re_not(
+            r"(?i)^(\/\w+\/)?(\*?\w+~(\/\w+\/)?(\w+|\*)|\w+)$",
+            &[
+                "FROM",
+                "INTO",
+                "HAVING",
+                "FOR",
+                "DISTINCT",
+                "UNION",
+                "INTERSECT",
+                "EXCEPT",
+                "NOT",
+                "WHEN",
+                "CASE",
+                "AS",
+                "APPENDING",
+                "WHERE",
+                "EXISTS",
+                "INSERT",
+                "MODIFY"
+            ]
+        )
     )
 }
 
@@ -7530,7 +7970,19 @@ fn sql_function() -> Rule {
 }
 
 fn sql_function_input() -> Rule {
-    seq!(
+    let host = || {
+        ver(
+            "7.40 SP05",
+            seq!(
+                Tok::WAt,
+                alt_prio!(
+                    E::SimpleSource3,
+                    seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                )
+            ),
+        )
+    };
+    let operand = || {
         alt_prio!(
             seq!("(", E::SQLFunctionInput, ")"),
             E::SQLCase,
@@ -7542,40 +7994,19 @@ fn sql_function_input() -> Rule {
             E::SQLPathForColumn,
             E::SQLFieldName,
             E::SQLAliasField,
-            E::Constant,
-            ver(
-                "7.40 SP05",
-                seq!(
-                    Tok::WAt,
-                    alt_prio!(
-                        E::SimpleSource3,
-                        seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
-                    )
-                )
+            E::Constant
+        )
+    };
+    seq!(
+        star_prio(alt_prio!(
+            seq!(operand(), alt_prio!("+", "-", "*", "/", "&&")),
+            // `@a-b` is a component, not a difference
+            seq!(
+                host(),
+                alt_prio!("+", Tok::WDashW, Tok::WDash, Tok::DashW, "*", "/", "&&")
             )
-        ),
-        star_prio(seq!(
-            alt_prio!("+", "-", "*", "/", "&&"),
-            alt_prio!(
-                seq!("(", E::SQLFunctionInput, ")"),
-                E::SQLCase,
-                E::SQLFunction,
-                E::SQLAggregation,
-                E::SQLFieldName,
-                E::SQLAliasField,
-                E::Constant,
-                ver(
-                    "7.40 SP05",
-                    seq!(
-                        Tok::WAt,
-                        alt_prio!(
-                            E::SimpleSource3,
-                            seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
-                        )
-                    )
-                )
-            )
-        ))
+        )),
+        alt_prio!(operand(), host())
     )
 }
 
@@ -7589,7 +8020,7 @@ fn sql_group_by() -> Rule {
                 ver("7.40 SP02", E::SQLField),
                 alt_prio!(
                     plus(seq!(",", ver("7.40 SP02", E::SQLField))),
-                    opt_prio(plus(seq!(
+                    opt(plus(seq!(
                         stop_before("ORDER", "BY"),
                         alt!(E::SQLFieldName, E::Dynamic)
                     )))
@@ -7893,7 +8324,7 @@ fn sql_in() -> Rule {
             seq!(
                 Tok::WParenLeft,
                 alt!(ver("7.40 SP05", E::SQLSourceNoSpace), E::SQLSource),
-                star_prio(seq!(",", E::SQLSource)),
+                star_prio(seq!(",", alt_prio!(E::SQLSourceNoSpace, E::SQLSource))),
                 alt_prio!(Tok::ParenRight, Tok::ParenRightW, Tok::WParenRightW)
             ),
             ver(
@@ -7987,6 +8418,7 @@ fn sql_join() -> Rule {
             ),
             opt_prio(ver("8.16", re(r"(?i)^#[A-Z][A-Z0-9_]*$"))),
             E::SQLJoinSource,
+            star_prio(E::SQLJoin),
             "ON",
             E::SQLCond
         )
@@ -8100,14 +8532,36 @@ fn sql_order_by() -> Rule {
         alt_prio!(
             "PRIMARY KEY",
             E::Dynamic,
-            plus(seq!(
-                alt_prio!(ver("7.57", E::SQLField), E::SQLFieldName),
-                opt(alt!("ASCENDING", "DESCENDING")),
-                opt(ver("7.55", seq!("NULLS", alt!("FIRST", "LAST")))),
-                // after a comma a column may be named like a keyword,
-                // `ORDER BY name, connection`
-                opt(seq!(",", opt_prio(re(r"(?i)^CONNECTION$"))))
-            ))
+            alt!(
+                seq!(
+                    seq!(
+                        alt_prio!(ver("7.57", E::SQLField), E::SQLFieldName),
+                        opt(alt!("ASCENDING", "DESCENDING")),
+                        opt(ver("7.55", seq!("NULLS", alt!("FIRST", "LAST"))))
+                    ),
+                    star(seq!(
+                        ",",
+                        seq!(
+                            // a column may be named like a keyword after a comma,
+                            // `ORDER BY name, connection`
+                            alt_prio!(
+                                re(r"(?i)^CONNECTION$"),
+                                ver("7.57", E::SQLField),
+                                E::SQLFieldName
+                            ),
+                            opt(alt!("ASCENDING", "DESCENDING")),
+                            opt(ver("7.55", seq!("NULLS", alt!("FIRST", "LAST"))))
+                        )
+                    ))
+                ),
+                plus(seq!(
+                    stop_before("UP", "TO"),
+                    stop_before_any(&["OFFSET"]),
+                    E::SQLFieldName,
+                    opt(alt!("ASCENDING", "DESCENDING")),
+                    opt(ver("7.55", seq!("NULLS", alt!("FIRST", "LAST"))))
+                ))
+            )
         )
     )
 }
@@ -8528,7 +8982,7 @@ fn sql_set_op_group() -> Rule {
 fn sql_source() -> Rule {
     alt_prio!(
         E::SQLTypedLiteral,
-        E::SQLAliasField,
+        seq!(E::SQLAliasField, stop_before_any(&["->"])),
         E::SimpleSource3,
         ver(
             "7.40 SP05",
@@ -8536,7 +8990,11 @@ fn sql_source() -> Rule {
                 Tok::WAt,
                 alt_prio!(
                     E::SimpleSource3,
-                    seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                    seq!(
+                        alt_prio!(Tok::ParenLeftW, Tok::ParenLeft),
+                        E::Source,
+                        Tok::WParenRightW
+                    )
                 )
             )
         )
@@ -8569,7 +9027,11 @@ fn sql_source_simple() -> Rule {
                 Tok::WAt,
                 alt!(
                     E::SimpleSource3,
-                    seq!(Tok::ParenLeftW, E::Source, Tok::WParenRightW)
+                    seq!(
+                        alt_prio!(Tok::ParenLeftW, Tok::ParenLeft),
+                        E::Source,
+                        Tok::WParenRightW
+                    )
                 )
             )
         )
@@ -8667,6 +9129,12 @@ fn string_template_formatting() -> Rule {
         seq!("ZERO =", value(&["YES", "NO"])),
         ver("7.40 SP02", seq!("XSD =", value(&["YES", "NO"]))),
         seq!(
+            "ALIGN =",
+            alt_prio!("LEFT", "RIGHT", "CENTER", E::Source, E::Dynamic)
+        ),
+        seq!("COUNTRY =", E::Source),
+        seq!("CURRENCY =", E::Source),
+        seq!(
             "STYLE =",
             value(&[
                 "SIMPLE",
@@ -8709,9 +9177,9 @@ fn switch_body() -> Rule {
             E::Source,
             star(seq!("OR", E::Source)),
             "THEN",
-            alt!(E::Source, E::Throw)
+            seq!(opt(E::Let), alt!(E::Source, E::Throw))
         )),
-        opt(seq!("ELSE", alt!(E::Source, E::Throw)))
+        opt(seq!("ELSE", seq!(opt(E::Let), alt!(E::Source, E::Throw))))
     )
 }
 
@@ -8745,12 +9213,21 @@ fn table_expression() -> Rule {
                 ),
                 E::Source,
                 seq!(
-                    opt_prio(seq!("KEY", alt_prio!(E::SimpleName, E::Dynamic))),
+                    opt_prio(seq!(
+                        opt("TABLE"),
+                        "KEY",
+                        alt_prio!(E::SimpleName, E::Dynamic)
+                    )),
                     opt("COMPONENTS"),
                     alt_prio!(components(), seq!("INDEX", E::Source))
                 )
             ),
-            alt_prio!(Tok::WBracketRight, Tok::WBracketRightW)
+            alt_prio!(
+                Tok::WBracketRight,
+                Tok::WBracketRightW,
+                Tok::BracketRight,
+                Tok::BracketRightW
+            )
         ),
     )
 }
@@ -8770,7 +9247,7 @@ fn target() -> Rule {
             star_prio(alt_prio!(
                 E::Dereference,
                 ver(
-                    "7.57",
+                    "7.56",
                     seq!(
                         Tok::InstanceArrow,
                         Tok::ParenLeft,
@@ -8857,7 +9334,10 @@ fn throw() -> Rule {
 fn transporting_fields() -> Rule {
     alt_prio!(
         plus(E::Dynamic),
-        plus(alt!(seq!("INTO", fail_star()), E::FieldSub))
+        plus(alt!(
+            seq!("INTO", fail_star()),
+            seq!(E::FieldSub, opt(E::FieldOffset), opt(E::FieldLength))
+        ))
     )
 }
 
@@ -9679,6 +10159,17 @@ fn type_table_key() -> Rule {
     )
 }
 
+fn user_command() -> Rule {
+    alt_prio!(
+        E::TextElement,
+        E::Constant,
+        seq!(
+            re(r"^[\w\?\/=%\$&\*#!~]{1,20}$"),
+            opt_prio(alt_prio!(Tok::DashW, Tok::PlusW))
+        )
+    )
+}
+
 fn value() -> Rule {
     seq!(
         "VALUE",
@@ -9724,10 +10215,12 @@ fn value_body_lines() -> Rule {
     seq!(
         "LINES OF",
         E::Source,
-        seq!(
-            opt_prio(seq!("FROM", E::Source)),
-            opt_prio(seq!("TO", E::Source))
-        )
+        opt_prio(per!(
+            seq!("FROM", E::Source),
+            seq!("TO", E::Source),
+            ver("7.57", seq!("STEP", E::Source)),
+            seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
+        ))
     )
 }
 

@@ -174,5 +174,9 @@
   "expect": "unknown",
   "release": "Newest",
   "lang": "Cloud"
+ },
+ {
+  "abap": "SUBMIT zgg_ex_020\n    USING SELECTION-SET 'STANDARD'\n    WITH s_carr IN VALUE #( ( sign = 'I' option = 'EQ' low = 'LH' ) )\n    AND RETURN.",
+  "expect": "unknown"
  }
 ]

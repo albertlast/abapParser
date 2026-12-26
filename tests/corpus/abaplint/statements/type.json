@@ -203,6 +203,10 @@
   "expect": "unknown"
  },
  {
+  "abap": "TYPES ty TYPE p LENGTH 8 DECIMALS - 1.",
+  "expect": "unknown"
+ },
+ {
   "abap": "TYPES !ty_moo TYPE string.",
   "expect": "match",
   "type": "Type",

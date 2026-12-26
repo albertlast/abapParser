@@ -1,0 +1,147 @@
+[
+ {
+  "abap": "WAIT UP TO 1 SECONDS.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "WAIT UNTIL foo = bar.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "WAIT FOR ASYNCHRONOUS TASKS UNTIL foo = bar.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "WAIT FOR MESSAGING CHANNELS UNTIL foo = bar.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "GET TIME.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "GET TIME FIELD foo.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "CONVERT DATE foo INTO INVERTED-DATE bar.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "CONVERT INVERTED-DATE foo INTO DATE bar.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "AUTHORITY-CHECK OBJECT 'S_TCODE' FOR USER 'X' ID 'TCD' FIELD 'SE38'.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "COMMIT CONNECTION default.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "ROLLBACK CONNECTION default.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "PERFORM foo ON COMMIT.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "PERFORM foo ON ROLLBACK.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "EXIT FROM SQL.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "EXIT FROM STEP-LOOP.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "DO 3 TIMES VARYING foo FROM bar NEXT moo.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "GET TIME STAMP FIELD foo.",
+  "expect": "match",
+  "type": "GetTime",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "CONVERT DATE foo TIME bar INTO TIME STAMP moo TIME ZONE zone.",
+  "expect": "match",
+  "type": "Convert",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "AUTHORITY-CHECK OBJECT 'S_TCODE' ID 'TCD' FIELD 'SE38'.",
+  "expect": "match",
+  "type": "AuthorityCheck",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "COMMIT WORK.",
+  "expect": "match",
+  "type": "Commit",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "ROLLBACK WORK.",
+  "expect": "match",
+  "type": "Rollback",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "EXIT.",
+  "expect": "match",
+  "type": "Exit",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "DO 3 TIMES.",
+  "expect": "match",
+  "type": "Do",
+  "release": "Newest",
+  "lang": "Cloud"
+ }
+]

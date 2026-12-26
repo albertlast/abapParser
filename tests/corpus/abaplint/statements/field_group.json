@@ -5,6 +5,16 @@
   "type": "FieldGroup"
  },
  {
+  "abap": "FIELD-GROUPS op-raster.",
+  "expect": "match",
+  "type": "FieldGroup"
+ },
+ {
+  "abap": "FIELD-GROUPS header op-raster.",
+  "expect": "match",
+  "type": "FieldGroup"
+ },
+ {
   "abap": "FIELD-GROUPS test.",
   "expect": "unknown",
   "release": "Newest",

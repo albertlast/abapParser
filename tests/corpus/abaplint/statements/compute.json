@@ -5,6 +5,53 @@
   "type": "Compute"
  },
  {
+  "abap": "COMPUTE x = 3.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE x = y = 3.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE x = y = 3 + 1.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE x = y = z = 3 + 1.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE <fs>-x = ref->y = tab[ 1 ]-z = 3.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE exact = 3.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE exact = y = 3.",
+  "expect": "match",
+  "type": "Compute"
+ },
+ {
+  "abap": "COMPUTE EXACT x = y = 3.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "COMPUTE x = y = .",
+  "expect": "unknown"
+ },
+ {
+  "abap": "COMPUTE x += 3.",
+  "expect": "unknown"
+ },
+ {
   "abap": "COMPUTE exact <foo> = bar.",
   "expect": "unknown",
   "release": "Newest",

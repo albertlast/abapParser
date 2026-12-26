@@ -420,6 +420,36 @@
   "type": "Write"
  },
  {
+  "abap": "WRITE / |{ lv_f STYLE = ENGINEERING DECIMALS = 2 }|.",
+  "expect": "match",
+  "type": "Write"
+ },
+ {
+  "abap": "WRITE / |{ lv_f STYLE = ENGINEERING WIDTH = 15 ALIGN = RIGHT }|.",
+  "expect": "match",
+  "type": "Write"
+ },
+ {
+  "abap": "WRITE / |{ lv_f STYLE = SCIENTIFIC DECIMALS = 2 }|.",
+  "expect": "match",
+  "type": "Write"
+ },
+ {
+  "abap": "WRITE / |{ lv_f STYLE = SCIENTIFIC EXPONENT = 2 }|.",
+  "expect": "match",
+  "type": "Write"
+ },
+ {
+  "abap": "WRITE / |{ lv_f DECIMALS = 2 STYLE = SCIENTIFIC PAD = '0' }|.",
+  "expect": "match",
+  "type": "Write"
+ },
+ {
+  "abap": "WRITE / |{ lv_f STYLE = lv_style }|.",
+  "expect": "match",
+  "type": "Write"
+ },
+ {
   "abap": "WRITE 'foobar'.",
   "expect": "unknown",
   "release": "Newest",

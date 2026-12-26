@@ -180,6 +180,56 @@
   "type": "Append"
  },
  {
+  "abap": "APPEND LINES OF jtab STEP 2 TO itab.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND LINES OF jtab FROM 1 TO 5 STEP 2 TO itab.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND LINES OF jtab STEP 1 - 2 TO itab.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND LINES OF jtab TO 5 STEP 2 TO itab.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND LINES OF jtab USING KEY sec TO itab.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND LINES OF jtab FROM 2 STEP 2 USING KEY (name) TO itab.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND w TO t SORTED BY n ASSIGNING FIELD-SYMBOL(<f>).",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND w TO t SORTED BY n REFERENCE INTO DATA(d).",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND w TO t SORTED BY n ASSIGNING <f> CASTING.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
+  "abap": "APPEND w TO t SORTED BY n ASSIGNING <f>.",
+  "expect": "match",
+  "type": "Append"
+ },
+ {
   "abap": "APPEND `x` && `y` TO mt_files.",
   "expect": "match",
   "type": "Append",
@@ -226,7 +276,32 @@
   "release": "v702"
  },
  {
+  "abap": "APPEND LINES OF jtab STEP 2 TO itab.",
+  "expect": "unknown",
+  "release": "v756"
+ },
+ {
   "abap": "APPEND LINES OF tab1 FROM 1 TO 2.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "APPEND LINES OF jtab STEP 2.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "APPEND w TO t ASSIGNING FIELD-SYMBOL(<g>) SORTED BY n.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "APPEND w TO t REFERENCE INTO DATA(e) SORTED BY n.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "APPEND w TO t ASSIGNING <g> SORTED BY n.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "APPEND w TO t ASSIGNING <g> CASTING SORTED BY n.",
   "expect": "unknown"
  }
 ]

@@ -3,5 +3,22 @@
   "abap": "SUBTRACT foo FROM bar.",
   "expect": "match",
   "type": "Subtract"
+ },
+ {
+  "abap": "SUBTRACT c(2) FROM i.",
+  "expect": "match",
+  "type": "Subtract"
+ },
+ {
+  "abap": "SUBTRACT i + 1 FROM i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SUBTRACT lcl=>get( ) FROM i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SUBTRACT - 1 FROM i.",
+  "expect": "unknown"
  }
 ]

@@ -205,10 +205,91 @@
   "type": "ReadTable"
  },
  {
+  "abap": "READ TABLE itab INDEX 1 INTO wa COMPARING k+1(1).",
+  "expect": "match",
+  "type": "ReadTable"
+ },
+ {
+  "abap": "READ TABLE itab INDEX 1 INTO wa TRANSPORTING k+1(2).",
+  "expect": "match",
+  "type": "ReadTable"
+ },
+ {
+  "abap": "READ TABLE itab INDEX 1 INTO wa COMPARING n TRANSPORTING m.",
+  "expect": "match",
+  "type": "ReadTable"
+ },
+ {
   "abap": "READ TABLE mo_repo->get_files_local( ) INTO ls_local_file WITH KEY file = is_file.",
   "expect": "match",
   "type": "ReadTable",
   "minRelease": "v740sp02"
+ },
+ {
+  "abap": "READ TABLE itab INDEX 1 ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "READ TABLE itab ASSIGNING <fs> ELSE UNASSIGN INDEX 1.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "READ TABLE itab WITH KEY k = 1 ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "READ TABLE itab ASSIGNING <fs> CASTING ELSE UNASSIGN INDEX 1.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "READ TABLE t INTO w WHERE n > 1.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
+ },
+ {
+  "abap": "READ TABLE t INTO w USING KEY kn WHERE n = 2.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
+ },
+ {
+  "abap": "READ TABLE t USING KEY kn INTO w WHERE n = 2.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
+ },
+ {
+  "abap": "READ TABLE t ASSIGNING <w> WHERE k = 'b' AND n = 2.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
+ },
+ {
+  "abap": "READ TABLE t REFERENCE INTO DATA(r) WHERE n = 1.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
+ },
+ {
+  "abap": "READ TABLE t TRANSPORTING NO FIELDS WHERE k = 'a'.",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
+ },
+ {
+  "abap": "READ TABLE t INTO w WHERE (cond).",
+  "expect": "match",
+  "type": "ReadTable",
+  "minRelease": "v816"
  },
  {
   "abap": "READ TABLE lt_tags TRANSPORTING NO FIELDS WITH TABLE KEY name_key\n            COMPONENTS name = zcl_abapgit_git_tag=>add_tag_prefix( lv_new_tag_name ).",
@@ -226,7 +307,73 @@
   "expect": "unknown"
  },
  {
+  "abap": "READ TABLE itab ASSIGNING <fs> INDEX 1 ELSE UNASSIGN.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE itab INTO wa ELSE UNASSIGN.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t WHERE n = 1 INTO w.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w WHERE.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w WHERE n = 1 USING KEY kn.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t USING KEY kn INTO w USING KEY kn WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w INDEX 1 WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w FROM w WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w WITH KEY n = 1 WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w COMPARING k WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w TRANSPORTING k WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w TRANSPORTING ALL FIELDS WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w TRANSPORTING NO FIELDS WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ TABLE t INTO w BINARY SEARCH WHERE n = 1.",
+  "expect": "unknown"
+ },
+ {
   "abap": "READ TABLE lt_tab USING KEY (lv_key) INTO lv.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "KeyUser"
+ },
+ {
+  "abap": "READ TABLE t INTO w WHERE (cond).",
   "expect": "unknown",
   "release": "Newest",
   "lang": "KeyUser"

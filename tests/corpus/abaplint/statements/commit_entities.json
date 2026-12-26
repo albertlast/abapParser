@@ -25,7 +25,42 @@
   "type": "CommitEntities"
  },
  {
+  "abap": "COMMIT ENTITIES RESPONSES FAILED DATA(commit_failed).",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
+  "abap": "COMMIT ENTITIES RESPONSES REPORTED DATA(commit_reported).",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
+  "abap": "COMMIT ENTITIES RESPONSES REPORTED DATA(commit_reported) FAILED DATA(commit_failed).",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
   "abap": "COMMIT ENTITIES RESPONSE OF zfoo\n    REPORTED DATA(reported_late)\n    FAILED DATA(failed_late).",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
+  "abap": "COMMIT ENTITIES BEGIN.",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
+  "abap": "COMMIT ENTITIES BEGIN RESPONSE OF zi_root FAILED DATA(failed2) REPORTED DATA(reported2).",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
+  "abap": "COMMIT ENTITIES BEGIN RESPONSES FAILED DATA(commit_failed) REPORTED DATA(commit_reported).",
+  "expect": "match",
+  "type": "CommitEntities"
+ },
+ {
+  "abap": "COMMIT ENTITIES END.",
   "expect": "match",
   "type": "CommitEntities"
  },
@@ -34,5 +69,41 @@
   "expect": "match",
   "type": "CommitEntities",
   "release": "OpenABAP"
+ },
+ {
+  "abap": "COMMIT ENTITIES BEGIN.",
+  "expect": "match",
+  "type": "CommitEntities",
+  "release": "OpenABAP"
+ },
+ {
+  "abap": "COMMIT ENTITIES END.",
+  "expect": "match",
+  "type": "CommitEntities",
+  "release": "OpenABAP"
+ },
+ {
+  "abap": "COMMIT ENTITIES BEGIN RESPONSE OF zi_root FAILED DATA(failed2) REPORTED DATA(reported2).",
+  "expect": "match",
+  "type": "CommitEntities",
+  "minRelease": "v754"
+ },
+ {
+  "abap": "COMMIT ENTITIES END.",
+  "expect": "match",
+  "type": "CommitEntities",
+  "minRelease": "v754"
+ },
+ {
+  "abap": "COMMIT ENTITIES BEGIN.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "KeyUser"
+ },
+ {
+  "abap": "COMMIT ENTITIES END.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "KeyUser"
  }
 ]

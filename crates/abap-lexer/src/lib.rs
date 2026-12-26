@@ -227,6 +227,16 @@ fn is_buf(c: i32) -> bool {
 
 /// separators accepted directly after backquote literals and string
 /// templates; text literals in quotes end at their closing quote anyway
+/// The mode behind a literal, by the character that follows it.
+fn after_literal(ahead: i32) -> Mode {
+    match ahead {
+        DQUOTE => Mode::Comment,
+        // the end of an expression in a string template
+        RBRACE => Mode::Template,
+        _ => Mode::Normal,
+    }
+}
+
 fn is_after_literal(c: i32) -> bool {
     matches!(
         c,
@@ -413,13 +423,15 @@ impl Lexer {
             Mode::Comment => TokenKind::Comment,
             Mode::Ping | Mode::Str => TokenKind::String,
             Mode::Template => {
+                // a literal needs no blank before the brace: `|{ '0'}|`
+                let closes = ws_before || matches!(prev, QUOTE | BACKTICK);
                 if first == '|' && last == '|' {
                     TokenKind::StringTemplate
                 } else if first == '|' && last == '{' && ws_after {
                     TokenKind::StringTemplateBegin
-                } else if first == '}' && last == '|' && ws_before {
+                } else if first == '}' && last == '|' && closes {
                     TokenKind::StringTemplateEnd
-                } else if first == '}' && last == '{' && ws_after && ws_before {
+                } else if first == '}' && last == '{' && ws_after && closes {
                     TokenKind::StringTemplateMiddle
                 } else {
                     TokenKind::Identifier
@@ -660,14 +672,10 @@ impl Lexer {
                 // end of ping literal; without a separator after it the
                 // following characters stay glued to the token, but for
                 // `&&` and `&`: SAP code writes `` `a`&& b ``
-                if is_after_literal(ahead) || ahead == AMPERSAND {
+                if is_after_literal(ahead) || matches!(ahead, AMPERSAND | RBRACE) {
                     self.add();
                 }
-                self.mode = if ahead == DQUOTE {
-                    Mode::Comment
-                } else {
-                    Mode::Normal
-                };
+                self.mode = after_literal(ahead);
             } else if self.mode == Mode::Template
                 && self.buf_len() > 1
                 && (current == PIPE || current == LBRACE)
@@ -689,11 +697,7 @@ impl Lexer {
                 // end of string: a text literal always ends at its closing
                 // quote, like abaplint since 2.120.86
                 self.add();
-                self.mode = if ahead == DQUOTE {
-                    Mode::Comment
-                } else {
-                    Mode::Normal
-                };
+                self.mode = after_literal(ahead);
             } else if ahead == NL && self.mode != Mode::Template {
                 self.add();
                 self.mode = Mode::Normal;

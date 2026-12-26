@@ -1354,5 +1354,113 @@
  {
   "cds": "extend view entity ztab1 with composition of exact one to many ztab2 as _assoc1 { _assoc1 }",
   "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zsource as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zsource( p_key : 'A' ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zi_source( p_key : 'A' ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zi_source( p_key => 'A' ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from /abc/i_foo( p_key : $session.user ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from series_generate_date( step: 30, from_value: abap.datn'20200101', to_value: abap.datn'20220102' ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zi_source( p_key : 'A' )[ field = 'B' ] as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zsource( p_key : 'A' )[1: field = 'B'] as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zi_source( p_key : 'A' )[1: field = 'B'] as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zsource( p_key : 'A' )._assoc as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zi_source( p_key : 'A' )._assoc as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zsource._assoc as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zsource._assoc( p_key : 'A' ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from zi_source( p_key => interval 1 day ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define view entity zi_bar as select from series_generate_date( date_start => :p_from, increment => interval 1 day ) as s { key s.field }",
+  "valid": true
+ },
+ {
+  "cds": "define type zsimple : abap.int4",
+  "valid": false
+ },
+ {
+  "cds": "define type zsimple: abap.dec( 10, 2 );",
+  "valid": false
+ },
+ {
+  "cds": "define type zsimple : zdata_element",
+  "valid": false
+ },
+ {
+  "cds": "@EndUserText.label: 'Integer'\n@EndUserText.quickinfo: 'Integer Value'\n// comment\ndefine type /DMO/FSA_BT_ProgressInteger: /DMO/FSA_BT_Integer",
+  "valid": false
+ },
+ {
+  "cds": "@EndUserText.label: 'Days of the week'\ndefine type DEMO_CDS_ENUM_WEEKDAY : abap.int1 enum\n{\n  @EndUserText.label: 'Monday'\n  MON = initial;\n  @EndUserText.label: 'Tuesday'\n  TUE =       1;\n}",
+  "valid": false
+ },
+ {
+  "cds": "define type zenum : abap.char( 2 ) enum { NONE = initial; SOME = 'S1'; }",
+  "valid": false
+ },
+ {
+  "cds": "define type zstack : zenum;",
+  "valid": false
+ },
+ {
+  "cds": "define type zsimple",
+  "valid": false
+ },
+ {
+  "cds": "define type zsimple : abap.int4 enum { }",
+  "valid": false
+ },
+ {
+  "cds": "define type zenum : abap.int1 enum { MON = initial }",
+  "valid": false
+ },
+ {
+  "cds": "define type zview : abap.int4",
+  "valid": false
+ },
+ {
+  "cds": "define view entity ztype as select from t000 { key mandt }",
+  "valid": true
  }
 ]

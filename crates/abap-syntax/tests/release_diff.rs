@@ -41,24 +41,22 @@ type Diffs = BTreeMap<(String, String), Vec<String>>;
 
 /// Constructs that abaplint's statement parser also reads as older syntax:
 /// `DATA(x)` and `FINAL(x)` as a length access of a field, `xsdbool( )` and
-/// `boolc( )` as a method call. abaplint gives the older release for them;
-/// the construct needs the newer one.
-const READ_AS_OLDER: [&str; 5] = [
+/// `boolc( )` as a method call, and, since 2.120.154, method calls and the
+/// built-in functions like `contains( )` as conditions of their own. abaplint
+/// gives the older release for them; the construct needs the newer one.
+const READ_AS_OLDER: [&str; 7] = [
     "inline declaration",
     "FINAL",
     "XSDBOOL",
     "BOOLC",
     "dynamic component",
+    "predicate function",
+    "predicate method call",
 ];
-
-/// Built-in predicate functions like `contains( )` came with the string
-/// functions of 7.02; abaplint dates them, as conditions of their own, like
-/// predicate method calls with 7.40 SP08.
-const PREDICATE_FUNCTION: &str = "predicate function";
 
 /// Constructs dated by SAP's ABAP release news where abaplint gives another
 /// release: `INTO @DATA(x)` came with 7.40 SP08, not SP05, for example.
-const RELEASE_NEWS: [&str; 37] = [
+const RELEASE_NEWS: [&str; 39] = [
     "inline declaration in SQL",
     "inline declaration for OPEN CURSOR",
     "path expression",
@@ -103,6 +101,10 @@ const RELEASE_NEWS: [&str; 37] = [
     "FILTER with the key of the source table",
     "SQL typed literal",
     "ELSE UNASSIGN",
+    // `abennews-740_sp08-expressions` "Predicative Method Calls"
+    "predicate method call",
+    // the string functions of 7.02, `abennews-71-logical_expressions`
+    "predicate function",
 ];
 
 fn by_release_news(needs: &[abap_syntax::release::Need]) -> bool {
@@ -137,7 +139,6 @@ fn releases_of_the_corpus() {
     let mut total = 0;
     let mut same = 0;
     let mut older = 0;
-    let mut predicates = 0;
     let mut news = 0;
     let mut diffs: Diffs = BTreeMap::new();
     for f in &files {
@@ -199,12 +200,6 @@ fn releases_of_the_corpus() {
             {
                 same += 1;
                 older += 1;
-            } else if their_release == Release::V740Sp08
-                && ours_release < their_release
-                && needs.iter().any(|n| n.construct == PREDICATE_FUNCTION)
-            {
-                same += 1;
-                predicates += 1;
             } else if by_release_news(&needs) {
                 same += 1;
                 news += 1;
@@ -229,7 +224,7 @@ fn releases_of_the_corpus() {
     report("differences", &diffs);
     let rate = common::percent(same, total);
     println!(
-                "\nstatements with the release abaplint gives: {same}/{total} ({rate:.2}%), {older} of them newer syntax abaplint also reads as older, {predicates} predicate functions abaplint dates with 7.40 SP08, {news} dated by the release news"
+                "\nstatements with the release abaplint gives: {same}/{total} ({rate:.2}%), {older} of them newer syntax abaplint also reads as older, {news} dated by the release news"
     );
     assert!(
         rate >= MIN_CORPUS_PERCENT,

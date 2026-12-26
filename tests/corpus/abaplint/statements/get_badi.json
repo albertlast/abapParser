@@ -25,6 +25,15 @@
   "type": "GetBadi"
  },
  {
+  "abap": "GET BADI lo_badi TYPE (lv_badi_name) FILTER-TABLE lt_filter_values.",
+  "expect": "match",
+  "type": "GetBadi"
+ },
+ {
+  "abap": "GET BADI lo_badi FILTER-TABLE lt_filter_values.",
+  "expect": "unknown"
+ },
+ {
   "abap": "GET BADI lo_foobar.",
   "expect": "unknown",
   "release": "Newest",

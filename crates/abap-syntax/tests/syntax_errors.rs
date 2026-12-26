@@ -13,7 +13,7 @@ use abap_syntax::StatementKind;
 use serde::Deserialize;
 
 /// Baseline; raise when improving.
-const MIN_REJECTED: usize = 96;
+const MIN_REJECTED: usize = 265;
 
 /// Syntax errors the corpus really has, each confirmed by the syntax check
 /// of an SAP system: the end of the file's path and the start of the
@@ -32,6 +32,8 @@ const SAP_REJECTS: &[&str] = &[
     "SELECT f1 SUM( f2 ) AS s1 SUM( f3 ) AS s2 FROM ztab INTO CORRESPONDING FIELDS OF TABLE @lt GROUP BY f1 HAVING SUM( f2 ) <> 0 OR SUM( f3 ) <> 0.",
     "SELECT f1 SUM( ABS( f2 ) ) AS s1 MAX( f3 ) AS s2 INTO CORRESPONDING FIELDS OF TABLE @lt FROM ztab GROUP BY f1 HAVING SUM( ABS( f2 ) ) <> MAX( f3 ).",
     "SELECT f1 SUM( f2 ) AS s FROM ztab AS t1 GROUP BY f1 HAVING COUNT( * ) > ( SELECT COUNT( * ) FROM ztab2 WHERE f3 = SUM( t1~f2 ) ) INTO TABLE @lt.",
+    // the SAP_BASIS 7.50 system takes a text symbol only at the last literal
+    "CONSTANTS lc_text TYPE c LENGTH 20 VALUE 'first'(w01) & ' second'.",
     // Strict mode from a feature of 7.40 SP05 or later, where host variables
     // need `@` and SELECT needs INTO (`abenabap_sql_strictmode_740_sp05`).
     // Checked on the SAP trial with the same constructs on T100: SELECT

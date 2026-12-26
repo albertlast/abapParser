@@ -359,6 +359,7 @@ fn keyword(w: &Words, body: &[&Token]) -> StatementKind {
         "OVERLAY" => Overlay,
         "SEARCH" => Search,
         "CONVERT" if w.starts("CONVERT TEXT") => ConvertText,
+        "CONVERT" if w.starts("CONVERT KEY OF") => ConvertKey,
         "CONVERT" => Convert,
         "PACK" => Pack,
         "UNPACK" => Unpack,

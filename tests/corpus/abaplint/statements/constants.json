@@ -60,6 +60,16 @@
   "type": "Constant"
  },
  {
+  "abap": "CONSTANTS lc_text TYPE c LENGTH 20 VALUE 'first ' & 'second'(w01).",
+  "expect": "match",
+  "type": "Constant"
+ },
+ {
+  "abap": "CONSTANTS lc_text TYPE c LENGTH 20 VALUE 'first'(w01) & ' second'.",
+  "expect": "match",
+  "type": "Constant"
+ },
+ {
   "abap": "CONSTANTS lcv_foo TYPE string VALUE 'a' & 'b' & 'c' & 'd' & 'e'.",
   "expect": "match",
   "type": "Constant"
@@ -73,5 +83,17 @@
   "abap": "CONSTANTS foo TYPE c LENGTH 1 VALUE '1' %_PREDEFINED.",
   "expect": "match",
   "type": "Constant"
+ },
+ {
+  "abap": "CONSTANTS lc_text TYPE c LENGTH 20 VALUE 'first ' & lv_text(w01).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "CONSTANTS lc_text TYPE c LENGTH 20 VALUE 'first ' & 'second'(w01.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "CONSTANTS c TYPE i VALUE - 1.",
+  "expect": "unknown"
  }
 ]

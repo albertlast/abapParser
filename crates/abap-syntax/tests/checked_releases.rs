@@ -47,6 +47,21 @@ fn abap_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The macros of the programs that include the program in `path`.
+fn macros_of_main(path: &Path, files: &[PathBuf]) -> Vec<abap_syntax::MacroDef> {
+    let name = path.file_name().unwrap().to_string_lossy();
+    let include = format!("INCLUDE {}.", name.split('.').next().unwrap_or_default());
+    files
+        .iter()
+        .map(|f| std::fs::read_to_string(f).unwrap())
+        .filter(|text| {
+            text.lines()
+                .any(|l| l.trim().eq_ignore_ascii_case(&include))
+        })
+        .flat_map(|text| abap_syntax::parse(&text).macros())
+        .collect()
+}
+
 #[test]
 fn corpora_need_no_newer_release() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus");
@@ -61,7 +76,15 @@ fn corpora_need_no_newer_release() {
         abap_files(&dir, &mut files);
         let mut statements = 0;
         for path in &files {
-            let file = abap_syntax::parse(&std::fs::read_to_string(path).unwrap());
+            let source = std::fs::read_to_string(path).unwrap();
+            let mut file = abap_syntax::parse(&source);
+            if file
+                .statements
+                .iter()
+                .any(|s| s.kind == StatementKind::Unknown)
+            {
+                file = abap_syntax::parse_with_macros(&source, &macros_of_main(path, &files));
+            }
             let name = path.strip_prefix(&corpus).unwrap().display();
             for s in &file.statements {
                 statements += 1;

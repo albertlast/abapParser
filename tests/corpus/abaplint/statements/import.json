@@ -115,6 +115,31 @@
   "type": "Import"
  },
  {
+  "abap": "IMPORT a tab = tab FROM DATABASE indx(yp) ID key.",
+  "expect": "match",
+  "type": "Import"
+ },
+ {
+  "abap": "IMPORT a b TO c FROM MEMORY ID 'X'.",
+  "expect": "match",
+  "type": "Import"
+ },
+ {
+  "abap": "IMPORT a TO b c FROM MEMORY ID 'X'.",
+  "expect": "match",
+  "type": "Import"
+ },
+ {
+  "abap": "IMPORT a TO b c TO d FROM MEMORY ID 'X'.",
+  "expect": "match",
+  "type": "Import"
+ },
+ {
+  "abap": "IMPORT a b INTO c d FROM MEMORY ID 'X'.",
+  "expect": "match",
+  "type": "Import"
+ },
+ {
   "abap": "IMPORT data = ls_file_item FROM DATA BUFFER lv_result.",
   "expect": "match",
   "type": "Import",

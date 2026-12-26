@@ -917,14 +917,25 @@ impl<'a> Parser<'a> {
                 break;
             }
             let before = self.pos;
-            if self.eat("KEY") {
+            // `itab[ index ]`, `itab[ key + 1 ]`: a variable of that name
+            let variable = self.peek(1).is_some_and(|t| {
+                matches!(
+                    t.kind,
+                    TokenKind::BracketRight
+                        | TokenKind::Plus
+                        | TokenKind::Dash
+                        | TokenKind::InstanceArrow
+                        | TokenKind::StaticArrow
+                )
+            });
+            if !variable && self.eat("KEY") {
                 if let Some(n) = self.dynamic_len(0) {
                     self.pos += n;
                 } else {
                     self.bump();
                 }
                 self.eat("COMPONENTS");
-            } else if self.eat("INDEX") {
+            } else if !variable && self.eat("INDEX") {
                 if let Some(e) = self.source() {
                     items.push(Item::Value(e));
                 }

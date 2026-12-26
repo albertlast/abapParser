@@ -48,5 +48,25 @@
   "abap": "CLEAR $foo$.",
   "expect": "match",
   "type": "Clear"
+ },
+ {
+  "abap": "CLEAR foo WITH NULL.",
+  "expect": "match",
+  "type": "Clear"
+ },
+ {
+  "abap": "CLEAR foo WITH null IN CHARACTER MODE.",
+  "expect": "match",
+  "type": "Clear"
+ },
+ {
+  "abap": "CLEAR foo WITH null+0(1).",
+  "expect": "match",
+  "type": "Clear"
+ },
+ {
+  "abap": "CLEAR foo WITH null-bar.",
+  "expect": "match",
+  "type": "Clear"
  }
 ]

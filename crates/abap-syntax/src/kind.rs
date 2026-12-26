@@ -75,7 +75,7 @@ statement_kinds! {
     Append, InsertInternal, ModifyInternal, DeleteInternal, ReadTable, Sort, SortDataset, Collect,
     Assign, AssignLocalCopy, Unassign, GetReference,
     Concatenate, Split, Condense, Replace, Find, Shift, Translate, Overlay, Search,
-    Convert, ConvertText, Pack, Unpack, Describe,
+    Convert, ConvertKey, ConvertText, Pack, Unpack, Describe,
     Add, AddCorresponding, Subtract, SubtractCorresponding, Multiply, MultiplyCorresponding,
     Divide, DivideCorresponding,
     Raise, Message, Assert, Break, BreakId, LogPoint,
