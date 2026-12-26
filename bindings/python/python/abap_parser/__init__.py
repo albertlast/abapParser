@@ -86,12 +86,15 @@ class FollowOptions(TypedDict, total=False):
     says how many were found and how many more were not loaded;
     ``dictionary``: at most this many dictionary lookups while typing and of
     the CDS data definitions of data sources, each name asked once, 0 for none; types not looked up stay names, the note
-    ``dictionary: ...`` says how many were not made."""
+    ``dictionary: ...`` says how many were not made; ``tests``: load the test
+    classes of classes too, left out by default as test code does not run in
+    production, also of the classes given."""
 
     include: List[str]
     exclude: List[str]
     limit: int
     dictionary: int
+    tests: bool
 
 
 CancelToken = _native.CancelToken
@@ -147,8 +150,10 @@ class SourceOptions(TypedDict, total=False):
     BADI_MAIN, BADI_IMPL, SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR,
     SEOMETAREL, TFDIR, ENHINCINX and DDLDEPENDENCY (up to 50 entities in one
     query); ``sql`` suits ADT's data preview. Without it these lookups come
-    only from ``src`` and ``adt``. ``cache`` holds what ``adt`` fetched, and
-    which objects it does not have, not what ``fetch`` or ``query`` return:
+    only from ``src`` and ``adt``. ``cache`` holds what ``adt`` fetched,
+    which objects it does not have, and the ADT discovery and system
+    components, so a second run asks the system nothing it has answered
+    before; not what ``fetch`` or ``query`` return:
     one folder per system and client, named after the URL without its scheme,
     port and path included, and the client, like ``sap_44300-100``, so
     another URL to the same system starts an empty folder.

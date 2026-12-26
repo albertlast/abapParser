@@ -58,6 +58,8 @@ following calls into other objects (graph, logic, mcp):
   --dictionary <n>     at most n dictionary lookups while typing (data
                        elements, structures, table types) and of the CDS
                        data definitions of data sources; 0 for none
+  --tests              load the test classes of classes too (left out by
+                       default: test code does not run in production)
   --progress           write each object loaded to stderr: count, outcome
                        (loaded, cached, missing, error), object, queued
   ABAP_ADT_LOG=1 writes every ADT request to stderr: method, path, status,
@@ -133,6 +135,7 @@ fn parse_args() -> Result<Args, String> {
             "--follow" => a.follow.include.push(value("--follow")?),
             "--skip" => a.follow.exclude.push(value("--skip")?),
             "--progress" => a.progress = true,
+            "--tests" => a.follow.tests = true,
             "--limit" => {
                 a.follow.limit = Some(
                     value("--limit")?

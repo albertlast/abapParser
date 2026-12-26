@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use abap_analysis::abap_source::{FsProvider, ObjectKind};
-use abap_analysis::Workspace;
+use abap_analysis::{Follow, Workspace};
 use abap_model as m;
 
 /// Percent of typed inline declarations, at least.
@@ -56,7 +56,11 @@ fn cheat_sheet_types() {
         .filter(|r| r.kind == ObjectKind::Clas && r.part.is_none())
         .cloned()
         .collect();
-    let workspace = Workspace::new(Box::new(provider));
+    // all code of the corpus, the test classes too: typing is measured
+    let workspace = Workspace::new(Box::new(provider)).with_follow(Follow {
+        tests: true,
+        ..Follow::default()
+    });
     let (mut typed, mut all) = (0, 0);
     for r in &classes {
         let l = workspace.logic(r, 0);
