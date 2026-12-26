@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+use crate::cache::{completeness, mark_incomplete};
 use crate::tables::{self, HookSource, Query, Relation, Rows};
 use crate::{Badi, Hook, ObjectKind, Result, Source, SourceError, SourceProvider, SourceRef};
 
@@ -116,6 +117,7 @@ impl FnProvider {
         };
         let rows = f(query)?;
         if rows.is_none() {
+            mark_incomplete();
             let text = format!(
                 "{lookup}: not available (the query function does not answer {})",
                 query.table
@@ -140,8 +142,11 @@ impl FnProvider {
         if let Some(b) = self.badis.lock().unwrap().get(&key) {
             return Ok(b.clone());
         }
-        let badi = lookup()?;
-        self.badis.lock().unwrap().insert(key, badi.clone());
+        let (badi, complete) = completeness(lookup);
+        let badi = badi?;
+        if complete {
+            self.badis.lock().unwrap().insert(key, badi.clone());
+        }
         Ok(badi)
     }
 }

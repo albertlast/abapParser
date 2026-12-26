@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 
+use crate::cache::{completeness, mark_incomplete};
 use crate::tables::{
     self, first_column, group_program, is_name, HookSource, Query, Relation, Rows,
 };
@@ -137,6 +138,9 @@ pub struct AdtProvider {
     hook_sources: Mutex<HashMap<String, Option<HookSource>>>,
     /// what the system offers, from the discovery, read once
     capabilities: Mutex<Option<Capabilities>>,
+    /// data preview queries the system refuses: the service and the query
+    /// without its values, with the status and the body of the answer
+    refused: Mutex<HashMap<(String, String), (u16, String)>>,
     /// lookups the system cannot do, each once, for the result
     notes: Mutex<Vec<String>>,
     /// `SAP_BASIS 750 SP 0035`, read once, for messages only
@@ -153,8 +157,9 @@ pub struct AdtProvider {
 const DISCOVERY_FILE: &str = "adt/discovery.xml";
 const COMPONENTS_FILE: &str = "adt/components.xml";
 
-/// A BAdI looked up or being looked up: empty until the lookup is done.
-type BadiSlot = Arc<Mutex<Option<Option<Badi>>>>;
+/// A BAdI looked up or being looked up, and whether that is all there is:
+/// empty until the lookup is done.
+type BadiSlot = Arc<Mutex<Option<(Option<Badi>, bool)>>>;
 
 /// The collections of the ADT discovery with the content types they accept.
 /// Empty when the discovery could not be read: then everything is assumed.
@@ -216,6 +221,16 @@ const TABLE_TYPES: &str = "/sap/bc/adt/ddic/tabletypes";
 const TYPE_GROUPS: &str = "/sap/bc/adt/ddic/typegroups";
 /// database tables as source; not in the discovery of SAP_BASIS 7.50
 const DATABASE_TABLES: &str = "/sap/bc/adt/ddic/tables";
+
+/// A query without its values: `... WHERE a = ? AND b IN ( ? )`.
+fn query_shape(query: &str) -> String {
+    let parts: Vec<&str> = query
+        .split('\'')
+        .step_by(2)
+        .filter(|between| between.trim() != ",")
+        .collect();
+    parts.join("?")
+}
 
 /// The message of a rejected data preview query, on one line.
 fn rejection(xml: &str) -> String {
@@ -350,6 +365,7 @@ impl AdtProvider {
             badis: Mutex::new(HashMap::new()),
             hook_sources: Mutex::new(HashMap::new()),
             capabilities: Mutex::new(None),
+            refused: Mutex::new(HashMap::new()),
             notes: Mutex::new(Vec::new()),
             release: Mutex::new(None),
             setup: None,
@@ -497,8 +513,21 @@ impl AdtProvider {
         self.add_note(format!("{lookup}: not available ({reason}{suffix})"));
     }
 
-    /// Adds a note to the result, each once.
+    /// The answer to a lookup; an empty one with a note where the system
+    /// answers with an error: the analysis goes on without it.
+    fn or_note<T: Default>(&self, lookup: &str, answer: Result<T>) -> Result<T> {
+        match answer {
+            Err(SourceError::Auth { .. }) => self.note(lookup, "not authorized"),
+            Err(SourceError::Http { status, .. }) => self.note(lookup, &format!("HTTP {status}")),
+            other => return other,
+        }
+        Ok(T::default())
+    }
+
+    /// Adds a note to the result, each once. The answer it is about is not
+    /// complete, also when the note is there already.
     fn add_note(&self, text: String) {
+        mark_incomplete();
         let mut notes = self.notes.lock().unwrap();
         if !notes.contains(&text) {
             notes.push(text);
@@ -764,8 +793,17 @@ impl AdtProvider {
             let path = format!("{service}?rowNumber={rows}{params}");
             self.post_reply(&path, "text/plain", PREVIEW_ACCEPT, query)
         };
+        // refused once, refused for other names too: not asked again
+        let kind = (service.to_string(), query_shape(query));
+        if let Some((status, text)) = self.refused.lock().unwrap().get(&kind) {
+            return Ok((*status, text.clone(), Rows::new()));
+        }
         let (status, text) = ask(ROWS)?;
         if status != 200 {
+            if matches!(status, 400 | 403) {
+                let mut refused = self.refused.lock().unwrap();
+                refused.insert(kind, (status, text.clone()));
+            }
             return Ok((status, text, Rows::new()));
         }
         let mut rows = preview_rows(&text);
@@ -815,9 +853,8 @@ impl AdtProvider {
             "SELECT rowtype, rowkind, datatype, leng, decimals FROM dd40l              WHERE typename = '{name}' AND as4local = 'A'"
         );
         let rows = match self.select("table types", &query, || self.table_select("DD40L", &query)) {
-            Ok(rows) => rows.unwrap_or_default(),
-            Err(SourceError::Http { .. }) => return Ok(None),
-            Err(e) => return Err(e),
+            Err(e @ SourceError::Auth { .. }) => return Err(e),
+            answer => self.or_note("table types", answer)?.unwrap_or_default(),
         };
         let Some(row) = rows.first() else {
             return Ok(None);
@@ -922,20 +959,19 @@ impl AdtProvider {
             .clone();
         // held during the lookup: others asking for the same key wait
         let mut slot = slot.lock().unwrap();
-        if let Some(b) = slot.as_ref() {
-            return Ok(b.clone());
+        if let Some((badi, complete)) = slot.as_ref() {
+            if !complete {
+                mark_incomplete();
+            }
+            return Ok(badi.clone());
         }
         let name = key.trim_start_matches("if:");
-        let badi = if !is_name(name) {
-            None
-        } else {
-            match lookup(name) {
-                Ok(b) => b,
-                Err(SourceError::Auth { .. }) | Err(SourceError::Http { .. }) => None,
-                Err(e) => return Err(e),
-            }
-        };
-        *slot = Some(badi.clone());
+        if !is_name(name) {
+            return Ok(None);
+        }
+        let (badi, complete) = completeness(|| self.or_note("BAdIs", lookup(name)));
+        let badi = badi?;
+        *slot = Some((badi.clone(), complete));
         Ok(badi)
     }
 
@@ -1152,21 +1188,15 @@ impl SourceProvider for AdtProvider {
     }
 
     fn data_definition(&self, entity: &str) -> Result<Option<String>> {
-        match tables::data_definition(&|l, q| self.query(l, q), entity) {
-            Ok(d) => Ok(d),
-            Err(SourceError::Auth { .. }) | Err(SourceError::Http { .. }) => Ok(None),
-            Err(e) => Err(e),
-        }
+        let answer = tables::data_definition(&|l, q| self.query(l, q), entity);
+        self.or_note("data definitions", answer)
     }
 
     /// One query for many entities through the data preview; `None`
     /// where that is not allowed.
     fn data_definitions(&self, entities: &[String]) -> Result<Option<HashMap<String, String>>> {
-        match tables::data_definitions(&|l, q| self.query(l, q), entities) {
-            Ok(d) => Ok(d),
-            Err(SourceError::Auth { .. }) | Err(SourceError::Http { .. }) => Ok(None),
-            Err(e) => Err(e),
-        }
+        let answer = tables::data_definitions(&|l, q| self.query(l, q), entities);
+        self.or_note("data definitions", answer)
     }
 
     /// From the class relations through the data preview; nothing where
@@ -1176,12 +1206,16 @@ impl SourceProvider for AdtProvider {
         if let Some(c) = self.subclasses.lock().unwrap().get(&key) {
             return Ok(c.clone());
         }
-        let classes = match self.related_classes(&key, Relation::Inherits) {
-            Ok(classes) => classes.unwrap_or_default(),
-            Err(SourceError::Auth { .. }) | Err(SourceError::Http { .. }) => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        self.subclasses.lock().unwrap().insert(key, classes.clone());
+        let (classes, complete) = completeness(|| {
+            self.or_note(
+                "class relations",
+                self.related_classes(&key, Relation::Inherits),
+            )
+        });
+        let classes = classes?.unwrap_or_default();
+        if complete {
+            self.subclasses.lock().unwrap().insert(key, classes.clone());
+        }
         Ok(classes)
     }
 
@@ -1193,17 +1227,20 @@ impl SourceProvider for AdtProvider {
         if let Some(c) = self.implementers.lock().unwrap().get(&key) {
             return Ok(c.clone());
         }
-        let classes = match self.implementing_classes(&key) {
-            Ok(Some(classes)) => classes,
+        let (classes, complete) = completeness(|| match self.implementing_classes(&key) {
+            Ok(Some(classes)) => Ok(classes),
             Ok(None) | Err(SourceError::Auth { .. }) | Err(SourceError::Http { .. }) => {
-                self.interface_usages(&key)?
+                self.interface_usages(&key)
             }
-            Err(e) => return Err(e),
-        };
-        self.implementers
-            .lock()
-            .unwrap()
-            .insert(key, classes.clone());
+            Err(e) => Err(e),
+        });
+        let classes = classes?;
+        if complete {
+            self.implementers
+                .lock()
+                .unwrap()
+                .insert(key, classes.clone());
+        }
         Ok(classes)
     }
 
@@ -1231,30 +1268,25 @@ impl SourceProvider for AdtProvider {
         let mut prefixes: Vec<String> = Vec::new();
         for module in function_modules.iter().filter(|m| tables::is_program(m)) {
             let module = module.to_ascii_uppercase();
-            match self.function_group(&module) {
-                Ok(Some(group)) => {
-                    wanted.push(group_program(&group));
-                    prefixes.push(format!("\\FU:{module}\\"));
-                }
-                Ok(None) | Err(SourceError::Http { .. }) => {}
-                Err(SourceError::Auth { .. }) => return Ok(Vec::new()),
-                Err(e) => return Err(e),
+            let group = AdtProvider::function_group(self, &module);
+            if let Some(group) = self.or_note("enhancements", group)? {
+                wanted.push(group_program(&group));
+                prefixes.push(format!("\\FU:{module}\\"));
             }
         }
         wanted.sort();
         wanted.dedup();
         let mut rows = Vec::new();
         for chunk in wanted.chunks(50) {
-            match self.query("enhancements", &tables::enhancement_query(chunk)) {
-                Ok(r) => rows.extend(r.unwrap_or_default()),
-                // other answers mean the system has no data preview for us
-                Err(SourceError::Http { .. }) | Err(SourceError::Auth { .. }) => {
-                    return Ok(Vec::new())
-                }
-                Err(e) => return Err(e),
-            }
+            let found = self.query("enhancements", &tables::enhancement_query(chunk));
+            rows.extend(self.or_note("enhancements", found)?.unwrap_or_default());
         }
-        tables::hooks_of(rows, &named, &prefixes, |name| self.hook_source(name))
+        tables::hooks_of(rows, &named, &prefixes, |name| {
+            match self.hook_source(name) {
+                e @ Err(SourceError::Http { .. }) => self.or_note("enhancements", e),
+                answer => answer,
+            }
+        })
     }
 
     /// From the BAdI tables through the data preview.
@@ -1542,6 +1574,151 @@ mod tests {
             2,
             "{paths:?}"
         );
+    }
+
+    /// A provider on canned answers with the disk cache `dir`.
+    fn cached_system(
+        dir: &std::path::Path,
+        routes: Vec<(&'static str, u16, &'static str)>,
+    ) -> (
+        crate::CachedProvider<AdtProvider>,
+        std::sync::mpsc::Receiver<String>,
+    ) {
+        let (url, requests) = serve(routes);
+        let mut config = AdtConfig::new(&url, "user", "secret");
+        config.proxy = AdtProxy::Off;
+        (
+            crate::CachedProvider::new(dir, AdtProvider::new(config)),
+            requests,
+        )
+    }
+
+    const PREVIEW_ONLY: &str = "<app:collection href=\"/sap/bc/adt/datapreview/freestyle\"><atom:title>x</atom:title></app:collection>";
+
+    #[test]
+    fn a_lookup_not_available_is_kept_for_no_program() {
+        let dir = std::env::temp_dir().join(format!("abap-cache-750-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let routes = || vec![("/sap/bc/adt/discovery", 200, PREVIEW_ONLY)];
+        let (first, _requests) = cached_system(&dir, routes());
+        for program in ["ZONE", "ZTWO", "ZTHREE"] {
+            assert!(first
+                .enhancements(&[program.to_string()], &[])
+                .unwrap()
+                .is_empty());
+        }
+        assert_eq!(first.notes().len(), 1);
+        assert!(!dir.join("lookups").exists());
+        // a later run on another program than the first says so too
+        let (later, _requests) = cached_system(&dir, routes());
+        later.enhancements(&["ZTWO".to_string()], &[]).unwrap();
+        assert!(
+            later.notes()[0].starts_with("enhancements: not available"),
+            "{:?}",
+            later.notes()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn errors_of_the_system_are_no_answers_to_keep() {
+        let dir = std::env::temp_dir().join(format!("abap-cache-down-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ask = |p: &crate::CachedProvider<AdtProvider>| {
+            (
+                p.subclasses("zcl_base").unwrap().len(),
+                p.badi("zbadi").unwrap().is_some(),
+                p.data_definition("zview").unwrap(),
+                p.enhancements(&["ZPROG".to_string()], &[]).unwrap().len(),
+                p.fetch(&SourceRef::table_type("ztt")).unwrap().is_some(),
+            )
+        };
+        let discovery = "<app:collection href=\"/sap/bc/adt/datapreview/freestyle\"><atom:title>x</atom:title></app:collection><app:collection href=\"/sap/bc/adt/enhancements/enhoxhh\"><atom:title>x</atom:title></app:collection>";
+        for status in [500, 403] {
+            let (down, _requests) = cached_system(
+                &dir,
+                vec![
+                    ("/sap/bc/adt/discovery", 200, discovery),
+                    ("/sap/bc/adt/datapreview/freestyle", status, ""),
+                ],
+            );
+            // an error of a source is one of the result
+            if status == 500 {
+                assert_eq!(ask(&down), (0, false, None, 0, false));
+                assert_eq!(
+                    down.notes(),
+                    [
+                        "class relations: not available (HTTP 500)",
+                        "BAdIs: not available (HTTP 500)",
+                        "data definitions: not available (HTTP 500)",
+                        "enhancements: not available (HTTP 500)",
+                        "table types: not available (HTTP 500)",
+                    ]
+                );
+            } else {
+                assert!(down.subclasses("zcl_base").unwrap().is_empty());
+                assert!(down.badi("zbadi").unwrap().is_none());
+                assert_eq!(
+                    down.notes(),
+                    [
+                        "class relations: not available (not authorized)",
+                        "BAdIs: not available (not authorized)",
+                    ]
+                );
+            }
+            assert!(!dir.exists(), "{status}: something is kept");
+        }
+        // the system is back: the same cache has the answers now
+        let row = "<dataPreview:tableData><dataPreview:dataSet><dataPreview:data>ZX</dataPreview:data></dataPreview:dataSet></dataPreview:tableData>";
+        let up = || {
+            vec![
+                ("/sap/bc/adt/discovery", 200, discovery),
+                ("/sap/bc/adt/datapreview/freestyle", 200, row),
+            ]
+        };
+        let (back, _requests) = cached_system(&dir, up());
+        let answers = ask(&back);
+        assert_eq!((answers.0, answers.1, answers.4), (1, true, true));
+        assert_eq!(answers.2.as_deref(), Some("ZX"));
+        assert!(back.notes().is_empty(), "{:?}", back.notes());
+        // complete answers are kept, "none" of the enhancements too
+        let (again, requests) = cached_system(&dir, up());
+        assert_eq!(ask(&again), answers);
+        assert_eq!(requests.try_iter().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refused_queries_are_not_asked_again() {
+        assert_eq!(
+            query_shape("SELECT a FROM t WHERE b = 'X' AND c IN ( 'A',\n'B' )"),
+            query_shape("SELECT a FROM t WHERE b = 'Y' AND c IN ( 'C' )")
+        );
+        assert_ne!(
+            query_shape("SELECT a FROM t WHERE b = 'X'"),
+            query_shape("SELECT a FROM t WHERE c = 'X'")
+        );
+        let dir = std::env::temp_dir().join(format!("abap-cache-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (status, asked) in [(403, 1), (400, 1), (500, 3)] {
+            let (p, requests) = cached_system(
+                &dir,
+                vec![
+                    ("/sap/bc/adt/discovery", 200, PREVIEW_ONLY),
+                    ("/sap/bc/adt/datapreview/freestyle", status, ""),
+                ],
+            );
+            for class in ["ZCL_A", "ZCL_B", "ZCL_C"] {
+                assert!(p.subclasses(class).unwrap().is_empty());
+            }
+            assert_eq!(p.notes().len(), 1, "{:?}", p.notes());
+            let previews = requests
+                .try_iter()
+                .filter(|r| r.contains("datapreview"))
+                .count();
+            assert_eq!(previews, asked, "HTTP {status}");
+        }
+        assert!(!dir.exists());
     }
 
     /// A data preview answer with `n` classes.
