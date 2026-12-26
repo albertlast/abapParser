@@ -1706,6 +1706,37 @@ fn mesh_condition() -> Rule {
     )
 }
 
+/// Lines of a mesh path, for LOOP, FOR, MODIFY and DELETE:
+/// `mesh-a\_b[ wa USING KEY k WHERE c = 1 ]`.
+pub(super) fn mesh_lines() -> Rule {
+    seq!(
+        E::FieldChain,
+        Tok::AssociationName,
+        ver(
+            "7.40 SP05",
+            seq!(
+                Tok::BracketLeftW,
+                E::Source,
+                opt(seq!("USING KEY", E::SimpleName)),
+                opt(seq!("WHERE", E::ComponentCond)),
+                alt_prio!(Tok::WBracketRight, Tok::WBracketRightW)
+            )
+        )
+    )
+}
+
+/// A mesh path as a target, the line or a component of it:
+/// `mesh-a\_b[ wa ]-c`. Not of every statement: SORT, APPEND, COLLECT and
+/// SPLIT take none, by the syntax check of the SAP trial 2025.
+pub(super) fn mesh_target() -> Rule {
+    seq!(
+        E::FieldChain,
+        Tok::AssociationName,
+        mesh_condition(),
+        star(seq!(Tok::Dash, E::ComponentName))
+    )
+}
+
 fn field_chain() -> Rule {
     seq!(
         alt_prio!(
@@ -2100,7 +2131,7 @@ fn inline_loop_definition() -> Rule {
         alt_prio!(E::TargetFieldSymbol, E::TargetField),
         "IN",
         opt("GROUP"),
-        E::Source,
+        alt!(E::Source, mesh_lines()),
         opt_prio(alt_prio!(
             seq!(
                 seq!("INDEX INTO", E::TargetField),
@@ -2185,7 +2216,7 @@ fn loop_group_by_target() -> Rule {
 }
 
 fn loop_source() -> Rule {
-    alt!(E::SimpleSource2, ver("7.40 SP02", E::Source))
+    alt!(E::SimpleSource2, ver("7.40 SP02", E::Source), mesh_lines())
 }
 
 fn loop_target() -> Rule {
@@ -2681,6 +2712,31 @@ fn report_name() -> Rule {
     seq!(re(r"^[\w/$%&=]+$"), star(seq!(Tok::Dash, re(r"^\w+$"))))
 }
 
+fn connection() -> Rule {
+    not_in(Lang::KeyUser, E::DatabaseConnection)
+}
+
+/// The additions after INTO, in any order: the syntax check of the SAP
+/// trial 2025.
+fn sql_after_into() -> Rule {
+    per!(
+        E::SQLUpTo,
+        ver("7.51", E::SQLOffset),
+        E::SQLBypassingBuffer,
+        connection()
+    )
+}
+
+fn sql_after_into_table() -> Rule {
+    per!(
+        E::SQLPackageSize,
+        E::SQLUpTo,
+        ver("7.51", E::SQLOffset),
+        E::SQLBypassingBuffer,
+        connection()
+    )
+}
+
 fn select() -> Rule {
     seq!(
         "SELECT",
@@ -2776,7 +2832,7 @@ fn select() -> Rule {
                                             opt_prio(ver("7.52", E::SQLExtendedResult)),
                                             opt_prio(ver("7.50", E::SQLCreating))
                                         ),
-                                        opt_prio(E::SQLBypassingBuffer),
+                                        opt_prio(per!(E::SQLBypassingBuffer, connection())),
                                         opt_prio(seq!("WHERE", E::SQLCond)),
                                         seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
                                         seq!(
@@ -2801,7 +2857,7 @@ fn select() -> Rule {
                                             opt_prio(ver("7.52", E::SQLExtendedResult)),
                                             opt_prio(ver("7.50", E::SQLCreating))
                                         )),
-                                        opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
+                                        opt_prio(per!(E::SQLBypassingBuffer, connection())),
                                         opt_prio(ver("7.58", E::SQLPrivilegedAccess))
                                     )
                                 )
@@ -2847,7 +2903,7 @@ fn select() -> Rule {
                                                 opt_prio(ver("7.52", E::SQLExtendedResult)),
                                                 opt_prio(ver("7.50", E::SQLCreating))
                                             ),
-                                            opt_prio(E::SQLBypassingBuffer),
+                                            opt_prio(per!(E::SQLBypassingBuffer, connection())),
                                             opt_prio(seq!("WHERE", E::SQLCond)),
                                             seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
                                             seq!(
@@ -2878,7 +2934,7 @@ fn select() -> Rule {
                                                 opt_prio(ver("7.52", E::SQLExtendedResult)),
                                                 opt_prio(ver("7.50", E::SQLCreating))
                                             )),
-                                            opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
+                                            opt_prio(per!(E::SQLBypassingBuffer, connection())),
                                             opt_prio(ver("7.58", E::SQLPrivilegedAccess))
                                         )
                                     )
@@ -2928,12 +2984,7 @@ fn select() -> Rule {
                                         opt_prio(ver("7.52", E::SQLExtendedResult)),
                                         opt_prio(ver("7.50", E::SQLCreating))
                                     ),
-                                    opt_prio(E::SQLPackageSize),
-                                    opt_prio(E::SQLBypassingBuffer),
-                                    opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
-                                    opt_prio(E::SQLUpTo),
-                                    opt_prio(E::SQLBypassingBuffer),
-                                    opt_prio(ver("7.51", E::SQLOffset)),
+                                    opt_prio(sql_after_into_table()),
                                     opt_prio(E::SQLForAllEntries),
                                     opt_prio(seq!("WHERE", E::SQLCond)),
                                     seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
@@ -2951,9 +3002,7 @@ fn select() -> Rule {
                                         opt_prio(ver("7.52", E::SQLExtendedResult)),
                                         opt_prio(ver("7.50", E::SQLCreating))
                                     ),
-                                    opt_prio(E::SQLBypassingBuffer),
-                                    opt_prio(E::SQLUpTo),
-                                    opt_prio(E::SQLBypassingBuffer),
+                                    opt_prio(sql_after_into()),
                                     opt_prio(E::SQLForAllEntries),
                                     opt_prio(E::SQLUpTo),
                                     opt_prio(E::SQLBypassingBuffer),
@@ -2988,20 +3037,7 @@ fn select() -> Rule {
                                                     opt_prio(ver("7.52", E::SQLExtendedResult)),
                                                     opt_prio(ver("7.50", E::SQLCreating))
                                                 ),
-                                                opt_prio(E::SQLPackageSize),
-                                                opt_prio(E::SQLBypassingBuffer),
-                                                alt_prio!(
-                                                    seq!(
-                                                        ver("7.51", E::SQLOffset),
-                                                        opt_prio(E::SQLBypassingBuffer),
-                                                        E::SQLUpTo
-                                                    ),
-                                                    seq!(
-                                                        opt_prio(E::SQLUpTo),
-                                                        opt_prio(E::SQLBypassingBuffer),
-                                                        opt_prio(ver("7.51", E::SQLOffset))
-                                                    )
-                                                ),
+                                                opt_prio(sql_after_into_table()),
                                                 opt_prio(E::SQLOrderBy)
                                             ),
                                             seq!(
@@ -3010,19 +3046,7 @@ fn select() -> Rule {
                                                     opt_prio(ver("7.52", E::SQLExtendedResult)),
                                                     opt_prio(ver("7.50", E::SQLCreating))
                                                 ),
-                                                opt_prio(E::SQLBypassingBuffer),
-                                                alt_prio!(
-                                                    seq!(
-                                                        ver("7.51", E::SQLOffset),
-                                                        opt_prio(E::SQLBypassingBuffer),
-                                                        E::SQLUpTo
-                                                    ),
-                                                    seq!(
-                                                        opt_prio(E::SQLUpTo),
-                                                        opt_prio(E::SQLBypassingBuffer),
-                                                        opt_prio(ver("7.51", E::SQLOffset))
-                                                    )
-                                                )
+                                                opt_prio(sql_after_into())
                                             )
                                         )),
                                         opt_prio(ver("7.58", E::SQLPrivilegedAccess)),
@@ -9883,15 +9907,18 @@ fn type_table() -> Rule {
                     opt(per!(
                         "WITH HEADER LINE",
                         seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain)),
-                        plus_prio(E::TypeTableKey)
+                        plus(E::TypeTableKey),
+                        "VALUE IS INITIAL"
                     ))
                 ),
                 seq!(
                     "RANGE OF",
                     E::FieldChain,
-                    opt_prio("WITH HEADER LINE"),
-                    opt_prio(seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain))),
-                    opt_prio("VALUE IS INITIAL")
+                    opt(per!(
+                        "WITH HEADER LINE",
+                        seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain)),
+                        "VALUE IS INITIAL"
+                    ))
                 ),
                 seq!(
                     "LINE OF",
@@ -9931,7 +9958,8 @@ fn type_table() -> Rule {
                             opt(per!(
                                 "WITH HEADER LINE",
                                 seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain)),
-                                plus_prio(E::TypeTableKey)
+                                plus(E::TypeTableKey),
+                                "VALUE IS INITIAL"
                             )),
                             seq!(
                                 plus(E::TypeTableKey),
@@ -9947,9 +9975,11 @@ fn type_table() -> Rule {
                 seq!(
                     "RANGE OF",
                     E::TypeName,
-                    opt_prio("WITH HEADER LINE"),
-                    opt_prio(seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain))),
-                    opt_prio("VALUE IS INITIAL")
+                    opt(per!(
+                        "WITH HEADER LINE",
+                        seq!("INITIAL SIZE", alt_prio!(E::Constant, E::FieldChain)),
+                        "VALUE IS INITIAL"
+                    ))
                 ),
                 seq!(
                     "LINE OF",
@@ -10140,13 +10170,14 @@ fn type_table_key() -> Rule {
                         E::Field,
                         opt(seq!("ALIAS", E::Field)),
                         "COMPONENTS",
-                        plus_prio(seq!(
+                        // every end: VALUE IS INITIAL of DATA may follow
+                        plus(seq!(
                             stop_before_any(&["WITH", "INITIAL", "WITHOUT"]),
                             stop_before("READ", "-"),
                             E::FieldSub
                         ))
                     ),
-                    plus_prio(seq!(
+                    plus(seq!(
                         stop_before_any(&["WITH", "INITIAL", "WITHOUT"]),
                         stop_before("READ", "-"),
                         E::FieldSub

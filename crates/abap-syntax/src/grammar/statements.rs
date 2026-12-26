@@ -5,6 +5,7 @@
 //! by tools/gen-grammar.mjs, maintained by hand since.
 
 use super::dsl::*;
+use super::expressions::{mesh_lines, mesh_target};
 use super::E;
 use crate::StatementKind as K;
 
@@ -382,26 +383,34 @@ fn aliases() -> Rule {
 fn append() -> Rule {
     seq!(
         "APPEND",
-        alt_prio!(
-            "INITIAL LINE",
+        alt!(
+            // the syntax check of the SAP trial 2025: the additions in any
+            // order, the target last and without a result
             seq!(
-                opt_prio("LINES OF"),
-                alt!(E::SimpleSource4, ver("7.40 SP02", E::Source))
+                "LINES OF",
+                alt!(E::SimpleSource4, ver("7.40 SP02", E::Source)),
+                opt(per!(
+                    seq!("FROM", E::Source),
+                    seq!("TO", E::Source),
+                    ver("7.57", seq!("STEP", E::Source)),
+                    seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
+                )),
+                seq!("TO", E::Target)
+            ),
+            seq!(
+                alt_prio!(
+                    "INITIAL LINE",
+                    alt!(E::SimpleSource4, ver("7.40 SP02", E::Source))
+                ),
+                opt(seq!("TO", E::Target)),
+                opt_prio(seq!("SORTED BY", E::Field)),
+                opt(alt_prio!(
+                    seq!("ASSIGNING", E::FSTarget),
+                    seq!("REFERENCE INTO", E::Target)
+                )),
+                opt_prio("CASTING")
             )
-        ),
-        opt_prio(seq!("FROM", E::Source)),
-        opt(seq!(
-            opt(seq!("TO", E::Source)),
-            opt(ver("7.57", seq!("STEP", E::Source))),
-            opt(seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))),
-            seq!("TO", E::Target)
-        )),
-        opt_prio(seq!("SORTED BY", E::Field)),
-        opt(alt_prio!(
-            seq!("ASSIGNING", E::FSTarget),
-            seq!("REFERENCE INTO", E::Target)
-        )),
-        opt_prio("CASTING")
+        )
     )
 }
 
@@ -926,7 +935,7 @@ fn cleanup() -> Rule {
 fn clear() -> Rule {
     seq!(
         "CLEAR",
-        E::Target,
+        alt!(E::Target, mesh_target()),
         opt_prio(alt!(
             "WITH NULL",
             seq!(
@@ -1455,9 +1464,11 @@ fn delete_internal() -> Rule {
     seq!(
         "DELETE",
         alt!(
+            // lines of a mesh path, `DELETE mesh-a\_b[ wa WHERE c = 1 ]`
+            mesh_lines(),
             seq!(
                 "TABLE",
-                E::Target,
+                alt!(E::Target, mesh_target()),
                 alt!(
                     per!(
                         seq!("INDEX", E::Source),
@@ -2778,7 +2789,7 @@ fn insert_internal() -> Rule {
                 alt!(
                     seq!(
                         "INTO TABLE",
-                        E::Target,
+                        alt!(E::Target, mesh_target()),
                         opt(alt!(
                             seq!("REFERENCE INTO", E::Target),
                             seq!("ASSIGNING", E::FSTarget, opt(ver("7.57", "ELSE UNASSIGN")))
@@ -2939,18 +2950,19 @@ fn loop_() -> Rule {
             opt(seq!("SCREEN", fail())),
             opt(ver("7.40 SP08", "GROUP")),
             E::LoopSource,
+            // the syntax check of the SAP trial 2025: only GROUP BY follows WHERE
             opt(per!(
                 E::LoopTarget,
                 seq!("FROM", E::Source),
                 seq!("TO", E::Source),
-                seq!(
-                    "WHERE",
-                    alt!(E::ComponentCond, not_in(Lang::KeyUser, E::Dynamic))
-                ),
                 seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic)),
-                ver("7.40 SP08", seq!("GROUP BY", E::LoopGroupBy)),
                 ver("7.57", seq!("STEP", E::Source))
-            ))
+            )),
+            opt(seq!(
+                "WHERE",
+                alt!(E::ComponentCond, not_in(Lang::KeyUser, E::Dynamic))
+            )),
+            opt(ver("7.40 SP08", seq!("GROUP BY", E::LoopGroupBy)))
         )
     )
 }
@@ -3820,9 +3832,10 @@ fn modify_internal() -> Rule {
         alt!(
             seq!(
                 "TABLE",
-                alt!(E::Target, E::Dynamic),
+                alt!(E::Target, mesh_target(), E::Dynamic),
                 per!(from(), key(), transporting(), result())
             ),
+            seq!(mesh_lines(), from(), transporting()),
             seq!(
                 opt("TABLE"),
                 alt!(E::Target, E::Dynamic),
@@ -3926,7 +3939,7 @@ fn move_() -> Rule {
             opt(seq!("PERCENTAGE", E::Source, opt(alt!("LEFT", "RIGHT"))))
         ),
         seq!(
-            E::Target,
+            alt!(E::Target, mesh_target()),
             alt_prio!(
                 alt_prio!(seq!("=", star(seq!(E::Target, "="))), "?="),
                 ver(
@@ -4530,6 +4543,13 @@ fn read_table_target() -> Rule {
 /// SAP: `abapread_table`, with `WHERE log_exp | (cond_syntax)` of
 /// `abapread_table_where`.
 fn read_table() -> Rule {
+    let using_key = || {
+        seq!(
+            "USING KEY",
+            alt!(E::Field, not_in(Lang::KeyUser, E::Dynamic))
+        )
+    };
+    let target = || alt!(read_table_target(), "TRANSPORTING NO FIELDS");
     let with = |mut select: Vec<Rule>| {
         select.extend(read_table_output());
         Rule::Per(select)
@@ -4540,10 +4560,7 @@ fn read_table() -> Rule {
         opt(alt!(
             with(vec![
                 alt!(seq!("INDEX", E::Source), seq!("FROM", E::Source)),
-                seq!(
-                    "USING KEY",
-                    alt!(E::Field, not_in(Lang::KeyUser, E::Dynamic))
-                ),
+                using_key(),
             ]),
             with(vec![seq!(
                 alt_prio!("WITH KEY", "WITH TABLE KEY"),
@@ -4559,16 +4576,16 @@ fn read_table() -> Rule {
             )]),
             Rule::Per(read_table_output()),
             // SAP `abapread_table_where`: neither COMPARING nor TRANSPORTING
-            // of components; the cheat sheets have the target after it too
+            // of components; the syntax check of the SAP trial 2025: the
+            // target comes first, WHERE last
             ver(
                 "8.16",
-                per!(
-                    seq!("WHERE", alt_prio!(E::Dynamic, E::Cond)),
-                    seq!(
-                        "USING KEY",
-                        alt!(E::Field, not_in(Lang::KeyUser, E::Dynamic))
+                seq!(
+                    alt!(
+                        seq!(using_key(), target()),
+                        seq!(target(), opt(using_key()))
                     ),
-                    alt!(read_table_target(), "TRANSPORTING NO FIELDS")
+                    seq!("WHERE", alt_prio!(E::Dynamic, E::Cond))
                 )
             )
         ))
