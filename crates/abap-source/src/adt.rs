@@ -197,6 +197,11 @@ impl Capabilities {
 const FREESTYLE: &str = "/sap/bc/adt/datapreview/freestyle";
 const PREVIEW_ACCEPT: &str = "application/xml, application/vnd.sap.adt.datapreview.table.v1+xml";
 
+/// Rows asked from the data preview; when that many come, again with
+/// [`MAX_ROWS`].
+const ROWS: usize = 1_000;
+const MAX_ROWS: usize = 10_000;
+
 const TABLE_PREVIEW: &str = "/sap/bc/adt/datapreview/ddic";
 const ENHANCEMENT_IMPLEMENTATIONS: &str = "/sap/bc/adt/enhancements/enhoxhh";
 const DATA_ELEMENTS: &str = "/sap/bc/adt/ddic/dataelements";
@@ -441,7 +446,11 @@ impl AdtProvider {
         } else {
             format!(", {release}")
         };
-        let text = format!("{lookup}: not available ({reason}{suffix})");
+        self.add_note(format!("{lookup}: not available ({reason}{suffix})"));
+    }
+
+    /// Adds a note to the result, each once.
+    fn add_note(&self, text: String) {
         let mut notes = self.notes.lock().unwrap();
         if !notes.contains(&text) {
             notes.push(text);
@@ -670,13 +679,12 @@ impl AdtProvider {
     ) -> Result<Option<Vec<Vec<String>>>> {
         let mut reason = "the system has no data preview".to_string();
         if self.capabilities().offers(FREESTYLE) {
-            let path = format!("{FREESTYLE}?rowNumber=1000");
-            let (status, text) = self.post_reply(&path, "text/plain", PREVIEW_ACCEPT, query)?;
+            let (status, text, rows) = self.preview(FREESTYLE, "", query)?;
             match status {
-                200 => return Ok(Some(preview_rows(&text))),
+                200 => return Ok(Some(rows)),
                 401 | 403 => {
                     return Err(SourceError::Auth {
-                        url: self.url(&path),
+                        url: self.url(FREESTYLE),
                     })
                 }
                 400 => {
@@ -686,7 +694,7 @@ impl AdtProvider {
                 _ => {
                     return Err(SourceError::Http {
                         status,
-                        url: self.url(&path),
+                        url: self.url(FREESTYLE),
                     })
                 }
             }
@@ -698,18 +706,49 @@ impl AdtProvider {
         Ok(None)
     }
 
+    /// Status, body and rows of a data preview query. The preview cuts an
+    /// answer at the number of rows asked for without saying so: a full
+    /// answer is asked again with more, and one that still looks cut gets a
+    /// note, so it is not taken for complete and not cached.
+    fn preview(&self, service: &str, params: &str, query: &str) -> Result<(u16, String, Rows)> {
+        let ask = |rows: usize| {
+            let path = format!("{service}?rowNumber={rows}{params}");
+            self.post_reply(&path, "text/plain", PREVIEW_ACCEPT, query)
+        };
+        let (status, text) = ask(ROWS)?;
+        if status != 200 {
+            return Ok((status, text, Rows::new()));
+        }
+        let mut rows = preview_rows(&text);
+        if rows.len() >= ROWS {
+            let (status, text) = ask(MAX_ROWS)?;
+            if status == 200 {
+                rows = preview_rows(&text);
+            }
+            // a limit of the system itself is a round number too
+            if rows.len().is_multiple_of(ROWS) {
+                let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
+                self.add_note(format!(
+                    "data preview: only the first {} rows read, there may be more ({query})",
+                    rows.len()
+                ));
+            }
+        }
+        Ok((status, text, rows))
+    }
+
     /// Rows of a full `SELECT` on one table through the table preview;
     /// `None` when the system has none or does not answer.
     fn table_select(&self, table: &str, query: &str) -> Result<Option<Vec<Vec<String>>>> {
         if !self.capabilities().offers(TABLE_PREVIEW) || !is_name(table) {
             return Ok(None);
         }
-        let path = format!("{TABLE_PREVIEW}?rowNumber=1000&ddicEntityName={table}");
-        let (status, text) = self.post_reply(&path, "text/plain", PREVIEW_ACCEPT, query)?;
+        let entity = format!("&ddicEntityName={table}");
+        let (status, _, rows) = self.preview(TABLE_PREVIEW, &entity, query)?;
         match status {
-            200 => Ok(Some(preview_rows(&text))),
+            200 => Ok(Some(rows)),
             401 | 403 => Err(SourceError::Auth {
-                url: self.url(&path),
+                url: self.url(TABLE_PREVIEW),
             }),
             _ => Ok(None),
         }
@@ -1454,6 +1493,68 @@ mod tests {
             2,
             "{paths:?}"
         );
+    }
+
+    /// A data preview answer with `n` classes.
+    fn classes(n: usize) -> &'static str {
+        let rows: String = (0..n)
+            .map(|i| format!("<dataPreview:data>ZCL_{i}</dataPreview:data>"))
+            .collect();
+        Box::leak(
+            format!("<dataPreview:tableData><dataPreview:dataSet>{rows}</dataPreview:dataSet></dataPreview:tableData>")
+                .into_boxed_str(),
+        )
+    }
+
+    #[test]
+    fn full_answers_of_the_data_preview_are_asked_again() {
+        const FIRST: &str = "/sap/bc/adt/datapreview/freestyle?rowNumber=1000";
+        const MORE: &str = "/sap/bc/adt/datapreview/freestyle?rowNumber=10000";
+        let system = |more: usize| {
+            let (url, requests) = serve(vec![
+                ("/sap/bc/adt/discovery", 200, ""),
+                (MORE, 200, classes(more)),
+                (FIRST, 200, classes(1000)),
+            ]);
+            let mut config = AdtConfig::new(&url, "user", "secret");
+            config.proxy = AdtProxy::Off;
+            (AdtProvider::new(config), requests)
+        };
+        let previews = |requests: &std::sync::mpsc::Receiver<String>| {
+            requests
+                .try_iter()
+                .filter(|p| p.contains("datapreview"))
+                .count()
+        };
+        let dir = std::env::temp_dir().join(format!("abap-cache-rows-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // more than the first answer had: all of them, and kept
+        let (adt, requests) = system(1200);
+        let cached = crate::CachedProvider::new(dir.join("all"), adt);
+        assert_eq!(cached.implementations("zif_x").unwrap().len(), 1200);
+        assert!(cached.notes().is_empty(), "{:?}", cached.notes());
+        assert_eq!(previews(&requests), 2);
+        assert!(dir.join("all/lookups/implementations/ZIF_X.json").exists());
+
+        // still cut, by our limit or one of the system: a note, never
+        // kept, also when the provider repeats its answer without a new note
+        for limit in [10_000, 5_000, 1_000] {
+            let (adt, _requests) = system(limit);
+            let cached = crate::CachedProvider::new(dir.join("cut"), adt);
+            for _ in 0..2 {
+                assert_eq!(cached.implementations("zif_x").unwrap().len(), limit);
+            }
+            let notes = cached.notes();
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            assert!(
+                notes[0].starts_with(&format!("data preview: only the first {limit} rows read"))
+                    && notes[0].contains("refclsname = 'ZIF_X'"),
+                "{notes:?}"
+            );
+            assert!(!dir.join("cut/lookups").exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

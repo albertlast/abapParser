@@ -295,6 +295,16 @@ impl<'a> Parser<'a> {
         self.toks.len()
     }
 
+    /// Ends the statement at `pos`; the tokens from there on, for
+    /// [`append`](Self::append).
+    pub(crate) fn split_off(&mut self, pos: Pos) -> Vec<&'a Token> {
+        self.toks.split_off(pos)
+    }
+
+    pub(crate) fn append(&mut self, mut toks: Vec<&'a Token>) {
+        self.toks.append(&mut toks);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.toks.is_empty()
     }

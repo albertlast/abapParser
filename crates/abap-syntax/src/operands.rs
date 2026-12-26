@@ -100,7 +100,18 @@ fn rule_len(p: &Parser, rule: &str) -> Option<usize> {
             k += 1;
         }
     }
-    Some(k)
+    // `step-pos`, `from->x`, `to[ 1 ]`: a data object named like a keyword
+    let selected = p.peek(k).is_some_and(|t| {
+        !t.ws_before
+            && matches!(
+                t.kind,
+                TokenKind::Dash
+                    | TokenKind::InstanceArrow
+                    | TokenKind::StaticArrow
+                    | TokenKind::BracketLeft
+            )
+    });
+    (!selected).then_some(k)
 }
 
 impl<'a> Scan<'a> {
@@ -348,21 +359,7 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
         K::Free => sc.run(Skip, &[("FREE", Write)]),
         K::Refresh => sc.run(Skip, &[("REFRESH", Write), ("FROM TABLE", Skip)]),
         K::Unassign => sc.run(Skip, &[("UNASSIGN", Write)]),
-        K::Append => sc.run(
-            Skip,
-            &with(
-                TARGET_ADDITIONS,
-                &[
-                    ("APPEND", Read),
-                    ("INITIAL LINE", Skip),
-                    ("LINES OF", Read),
-                    ("FROM", Read),
-                    ("TO", Change),
-                    ("USING KEY", Skip),
-                    ("SORTED BY", Skip),
-                ],
-            ),
-        ),
+        K::Append => append(sc),
         K::InsertInternal => sc.run(
             Skip,
             &with(
@@ -373,6 +370,7 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
                     ("LINES OF", Read),
                     ("FROM", Read),
                     ("TO", Read),
+                    ("STEP", Read),
                     ("USING KEY", Skip),
                     ("INTO", Change),
                     ("INTO TABLE", Change),
@@ -409,6 +407,7 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
                 ("USING KEY", Skip),
                 ("FROM", Read),
                 ("TO", Read),
+                ("STEP", Read),
                 ("INDEX", Read),
                 ("WHERE", ComponentCond),
                 ("WITH TABLE KEY", NamedRead),
@@ -563,6 +562,16 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
             Skip,
             &[("OVERLAY", Change), ("WITH", Read), ("USING", Read)],
         ),
+        // the key of a RAP entity: FROM [TEMPORARY] the preliminary one
+        K::Convert if sc.p.word(1).as_deref() == Some("KEY") => sc.run(
+            Skip,
+            &[
+                ("CONVERT KEY OF", Skip),
+                ("FROM", Read),
+                ("FROM TEMPORARY", Read),
+                ("TO", Write),
+            ],
+        ),
         K::Convert => {
             sc.run(
                 Skip,
@@ -623,7 +632,26 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
         K::GetRunTime => sc.run(Skip, &[("FIELD", Write)]),
         K::GetParameter => sc.run(Skip, &[("ID", Read), ("FIELD", Write)]),
         K::SetParameter => sc.run(Skip, &[("ID", Read), ("FIELD", Read)]),
-        K::Add => sc.run(Skip, &[("ADD", Read), ("TO", Change)]),
+        K::Add => {
+            // `ADD a FROM pos1 TO pos GIVING r`: TO is a position there
+            let to = match last_keyword(&sc.p, "FROM") {
+                Some(_) => Read,
+                None => Change,
+            };
+            sc.run(
+                Skip,
+                &[
+                    ("ADD", Read),
+                    ("THEN", Read),
+                    ("UNTIL", Read),
+                    ("FROM", Read),
+                    ("TO", to),
+                    ("GIVING", Write),
+                    ("ACCORDING TO", Read),
+                    ("RANGE", Read),
+                ],
+            )
+        }
         K::Subtract => sc.run(Skip, &[("SUBTRACT", Read), ("FROM", Change)]),
         K::Multiply | K::Divide => sc.run(
             Skip,
@@ -999,6 +1027,64 @@ fn call(sc: &mut Scan) {
     }
     let e = sc.p.source();
     sc.push(e, Access::Read);
+}
+
+/// The last place `word` can be a keyword: outside parentheses, behind the
+/// first operand, with an operand after it.
+fn last_keyword(p: &Parser, word: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut found = None;
+    for i in 0..p.len() {
+        let probe = p.clone_at(i);
+        match probe.peek(0).map(|t| t.kind) {
+            Some(TokenKind::ParenLeft | TokenKind::BracketLeft) => depth += 1,
+            Some(TokenKind::ParenRight | TokenKind::BracketRight) => {
+                depth = depth.saturating_sub(1)
+            }
+            _ if depth == 0 && i > 1 && i + 1 < p.len() && rule_len(&probe, word).is_some() => {
+                found = Some(i)
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// `APPEND wa TO itab`, `APPEND LINES OF jtab [FROM idx1] [TO idx2] [STEP n]
+/// [USING KEY key] TO itab`: the last TO names the table, one before it an
+/// index.
+fn append(sc: &mut Scan) {
+    if rule_len(&sc.p.clone_at(1), "LINES OF").is_some() {
+        if let Some(target) = last_keyword(&sc.p, "TO") {
+            let end = sc.p.split_off(target);
+            sc.run(
+                Skip,
+                &[
+                    ("APPEND LINES OF", Read),
+                    ("FROM", Read),
+                    ("TO", Read),
+                    ("STEP", Read),
+                    ("USING KEY", Skip),
+                ],
+            );
+            sc.p.append(end);
+        }
+    }
+    sc.run(
+        Skip,
+        &with(
+            TARGET_ADDITIONS,
+            &[
+                ("APPEND", Read),
+                ("INITIAL LINE", Skip),
+                ("LINES OF", Read),
+                ("FROM", Read),
+                ("TO", Change),
+                ("USING KEY", Skip),
+                ("SORTED BY", Skip),
+            ],
+        ),
+    );
 }
 
 fn read_table(sc: &mut Scan) {
@@ -1565,6 +1651,38 @@ mod tests {
         );
         assert_eq!(refs("APPEND LINES OF a TO b."), ["a:R", "b:C"]);
         assert_eq!(refs("INSERT w INTO TABLE t."), ["w:R", "t:C"]);
+        // the last TO names the table, one before it an index
+        assert_eq!(
+            refs("APPEND LINES OF a FROM x TO y TO b."),
+            ["a:R", "x:R", "y:R", "b:C"]
+        );
+        assert_eq!(refs("APPEND LINES OF a TO y TO b."), ["a:R", "y:R", "b:C"]);
+        assert_eq!(
+            refs("APPEND LINES OF a FROM x TO y STEP n USING KEY k TO b."),
+            ["a:R", "x:R", "y:R", "n:R", "b:C"]
+        );
+        assert_eq!(
+            refs("APPEND LINES OF VALUE tt( ( LINES OF c TO y ) ) TO b."),
+            ["c:R", "y:R", "b:C"]
+        );
+        assert_eq!(
+            refs("INSERT LINES OF a FROM x TO y STEP n INTO b INDEX i."),
+            ["a:R", "x:R", "y:R", "n:R", "b:C", "i:R"]
+        );
+        assert_eq!(
+            refs("DELETE t USING KEY k FROM x TO y STEP n."),
+            ["t:C", "x:R", "y:R", "n:R"]
+        );
+        // data objects named like the additions
+        assert_eq!(refs("APPEND step TO to."), ["step:R", "to:C"]);
+        assert_eq!(refs("APPEND step-a TO t."), ["step:R", "t:C"]);
+        assert_eq!(
+            refs("APPEND LINES OF step[ 1 ]-t TO to."),
+            ["step:R", "to:C"]
+        );
+        assert_eq!(refs("APPEND LINES OF from TO to."), ["from:R", "to:C"]);
+        assert_eq!(refs("DELETE step WHERE a = b."), ["step:C", "b:R"]);
+        assert_eq!(refs("INSERT step-a INTO TABLE t."), ["step:R", "t:C"]);
         assert_eq!(
             refs("MODIFY t FROM w TRANSPORTING a b WHERE c = d."),
             ["t:C", "w:R", "d:R"]
@@ -1629,6 +1747,27 @@ mod tests {
         assert_eq!(
             refs("CONVERT TIME STAMP ts TIME ZONE tz INTO DATE d TIME t."),
             ["ts:R", "tz:R", "d:W", "t:W"]
+        );
+        assert_eq!(
+            refs("CONVERT KEY OF zi_root FROM m-%pid TO DATA(k)."),
+            ["m:R", "k:W"]
+        );
+        assert_eq!(
+            refs("CONVERT KEY OF (name) FROM TEMPORARY p TO k."),
+            ["name:R", "p:R", "k:W"]
+        );
+        assert_eq!(refs("ADD a TO b."), ["a:R", "b:C"]);
+        assert_eq!(
+            refs("ADD a THEN b UNTIL c TO d RANGE r."),
+            ["a:R", "b:R", "c:R", "d:C", "r:R"]
+        );
+        assert_eq!(
+            refs("ADD a THEN b UNTIL c GIVING d ACCORDING TO s."),
+            ["a:R", "b:R", "c:R", "d:W", "s:R"]
+        );
+        assert_eq!(
+            refs("ADD a FROM x TO y GIVING d."),
+            ["a:R", "x:R", "y:R", "d:W"]
         );
     }
 
