@@ -454,6 +454,13 @@ const KEYWORDS: &[(&[K], &str, Release, &str)] = &[
         Release::V816,
         "AMDP for an SQL service",
     ),
+    // `abennews-758-abap_cds` "CDS Scalar Functions"
+    (
+        &[K::MethodDef],
+        "FOR SCALAR FUNCTION",
+        Release::V758,
+        "AMDP function of a CDS scalar function",
+    ),
     // AMDP options, by SAP's release news of 7.52, 7.58 and 8.16
     (
         &[K::MethodDef],
@@ -577,7 +584,7 @@ impl<'a> Scan<'a> {
             .is_some_and(|t| t.kind == TokenKind::ParenLeft && !t.ws_before)
     }
 
-    /// `LOOP AT itab STEP n`: the addition before `WHERE`, not a component
+    /// `LOOP AT itab STEP n`, `DELETE itab STEP n`: the addition before `WHERE`, not a component
     /// or variable named `step`, as in `WHERE step <> space`.
     fn loop_step(&self) -> bool {
         (0..self.w.len())
@@ -594,10 +601,23 @@ impl<'a> Scan<'a> {
                             | "INTO"
                             | "ASSIGNING"
                             | "AT"
+                            | "DELETE"
                             | "FROM"
                             | "TO"
                             | "KEY"
                     )
+            })
+    }
+
+    /// `LINES OF itab ... STEP n`: the addition, not a data object `step`.
+    fn lines_step(&self, at: usize) -> bool {
+        (at + 3..self.w.len().saturating_sub(1))
+            .take_while(|&k| self.depth[k] >= self.depth[at])
+            .any(|k| {
+                self.depth[k] == self.depth[at]
+                    && self.word(k) == "STEP"
+                    && self.t[k].ws_before
+                    && !matches!(self.word(k - 1), "FROM" | "TO" | "INTO" | "TABLE" | "INDEX")
             })
     }
 
@@ -666,7 +686,13 @@ impl<'a> Scan<'a> {
                         _ => false,
                     };
                     if !old {
-                        self.need(Release::V757, "dynamic component");
+                        // `abennews-756-obj_comp_selector` and
+                        // `abennews-757-str_comp_selector`
+                        if arrow {
+                            self.need(Release::V756, "dynamic access through a reference");
+                        } else {
+                            self.need(Release::V757, "dynamic component");
+                        }
                     }
                 }
                 _ => {}
@@ -675,6 +701,20 @@ impl<'a> Scan<'a> {
             let word = word.as_str();
             match word {
                 "BOOLC" if self.tight_paren(i + 1) => self.need(Release::V702, "BOOLC"),
+                // built-in functions of 7.02, `abennews-71-string_processing`
+                "BOOLX" if self.tight_paren(i + 1) => self.need(Release::V702, "BOOLX"),
+                "BIT"
+                    if self.word(i + 1) == "-"
+                        && self.word(i + 2) == "SET"
+                        && self.tight_paren(i + 3)
+                        && self.t[i + 3].ws_after =>
+                {
+                    self.need(Release::V702, "bit function")
+                }
+                // APPEND, INSERT, VALUE and NEW, `abennews-757-itab`
+                "LINES" if self.word(i + 1) == "OF" && self.lines_step(i) => {
+                    self.need(Release::V757, "LINES OF STEP")
+                }
                 "XSDBOOL" if self.tight_paren(i + 1) => self.need(Release::V740Sp08, "XSDBOOL"),
                 "DATA" if self.tight_paren(i + 1) => {
                     self.need(Release::V740Sp02, "inline declaration")
@@ -822,7 +862,10 @@ impl<'a> Scan<'a> {
             if self.depth[i] == inside {
                 match self.word(i) {
                     "FOR" if self.word(i + 1) == "GROUPS" => {
-                        self.need(Release::V740Sp08, "FOR GROUPS")
+                        self.need(Release::V740Sp08, "FOR GROUPS");
+                        if self.for_step(i, inside) {
+                            self.need(Release::V757, "FOR STEP");
+                        }
                     }
                     "FOR" if matches!(self.word(i + 2), "IN" | "=") => {
                         self.need(Release::V740Sp05, "FOR iteration");
@@ -834,6 +877,15 @@ impl<'a> Scan<'a> {
                     // of 7.56
                     "APPENDING" if keyword == "CORRESPONDING" => {
                         self.need(Release::V756, "CORRESPONDING APPENDING")
+                    }
+                    // MAPPING a = b DEFAULT c, a = DEFAULT c, by SAP's
+                    // release news of 7.58; not a component `default`
+                    "DEFAULT"
+                        if keyword == "CORRESPONDING"
+                            && !matches!(self.word(i + 1), "=" | ")")
+                            && self.word(i + 2) != "=" =>
+                    {
+                        self.need(Release::V758, "CORRESPONDING DEFAULT")
                     }
                     // FILTER #( itab USING KEY k IN ftab ... ): the key of the
                     // source table with a filter table, by SAP's release news
@@ -877,6 +929,7 @@ impl<'a> Scan<'a> {
             K::ReadEntities
             | K::ModifyEntities
             | K::CommitEntities
+            | K::ConvertKey
             | K::RollbackEntities
             | K::GetPermissions
             | K::SetLocks => Some((Release::V754, "EML")),
@@ -926,6 +979,9 @@ impl<'a> Scan<'a> {
         }
         if self.kind == K::Loop && self.loop_step() {
             self.need(Release::V757, "LOOP STEP");
+        }
+        if self.kind == K::DeleteInternal && self.loop_step() {
+            self.need(Release::V757, "DELETE STEP");
         }
         // READ TABLE itab ... WHERE, by SAP's release news of 8.16; not a
         // WHERE inside an operand like FILTER #( ... WHERE ... )
@@ -1580,6 +1636,28 @@ fn constructor_name(keyword: &str) -> &'static str {
 mod tests {
     use super::*;
 
+    /// Data objects and components named like the additions need no release.
+    #[test]
+    fn names_like_additions_are_not_dated() {
+        for old in [
+            "APPEND LINES OF step TO t.",
+            "APPEND LINES OF a FROM step TO t.",
+            "INSERT LINES OF a INTO TABLE step.",
+            "DELETE step WHERE a = 1.",
+            "DELETE itab FROM step.",
+            "DELETE itab WHERE step = 1.",
+            "x = bit-set(1).",
+        ] {
+            assert_eq!(need(old), None, "{old}");
+        }
+        for old in [
+            "wa = CORRESPONDING #( wb MAPPING default = a ).",
+            "wa = CORRESPONDING #( wb MAPPING a = default b = c ).",
+        ] {
+            assert_eq!(need(old).map(|n| n.1), Some("CORRESPONDING"), "{old}");
+        }
+    }
+
     fn need(abap: &str) -> Option<(Release, &'static str)> {
         let file = crate::parse(abap);
         let s = file
@@ -1618,6 +1696,50 @@ mod tests {
                 "t = VALUE #( FOR w IN itab STEP -1 ( w ) ).",
                 Release::V757,
                 "FOR STEP",
+            ),
+            (
+                "APPEND LINES OF a STEP 2 TO b.",
+                Release::V757,
+                "LINES OF STEP",
+            ),
+            (
+                "INSERT LINES OF a FROM 1 STEP n INTO TABLE b.",
+                Release::V757,
+                "LINES OF STEP",
+            ),
+            (
+                "t = VALUE #( ( LINES OF a STEP 2 ) ).",
+                Release::V757,
+                "LINES OF STEP",
+            ),
+            ("DELETE itab STEP 2.", Release::V757, "DELETE STEP"),
+            (
+                "t = VALUE #( FOR GROUPS g OF w IN a STEP 2 GROUP BY w-a ( g ) ).",
+                Release::V757,
+                "FOR STEP",
+            ),
+            (
+                "wa = CORRESPONDING #( wb MAPPING a = DEFAULT 1 b = c ).",
+                Release::V758,
+                "CORRESPONDING DEFAULT",
+            ),
+            (
+                "wa = CORRESPONDING #( wb MAPPING a = c DEFAULT x ).",
+                Release::V758,
+                "CORRESPONDING DEFAULT",
+            ),
+            (
+                "CLASS-METHODS m FOR SCALAR FUNCTION f.",
+                Release::V758,
+                "AMDP function of a CDS scalar function",
+            ),
+            ("CONVERT KEY OF zi_x FROM pid TO k.", Release::V754, "EML"),
+            ("x = boolx( bool = a = 1 ).", Release::V702, "BOOLX"),
+            ("x = bit-set( 1 ).", Release::V702, "bit function"),
+            (
+                "x = ref->(name).",
+                Release::V756,
+                "dynamic access through a reference",
             ),
             (
                 "wa = CORRESPONDING #( APPENDING ( wa ) wa2 ).",

@@ -150,6 +150,15 @@
   "type": "ModifyEntities"
  },
  {
+  "abap": "MODIFY ENTITIES OF z_i_plan\n      ENTITY Plan\n        EXECUTE calculate FROM lt_action\n          REQUEST ls_request.",
+  "expect": "match",
+  "type": "ModifyEntities"
+ },
+ {
+  "abap": "MODIFY ENTITIES OF z_i_plan\n      ENTITY Plan\n        CREATE FROM lt_create\n          REQUEST ls_request.",
+  "expect": "unknown"
+ },
+ {
   "abap": "MODIFY ENTITIES OF zi_foobar\n  ENTITY ent\n  UPDATE SET FIELDS WITH VALUE #( ( foo = 'bar' ) )\n  FAILED DATA(failed)\n  REPORTED DATA(reported).",
   "expect": "match",
   "type": "ModifyEntities",

@@ -635,6 +635,11 @@
   "type": "Data"
  },
  {
+  "abap": "DATA a TYPE i VALUE -1.",
+  "expect": "match",
+  "type": "Data"
+ },
+ {
   "abap": "DATA foo TYPE TABLE FOR UPDATE EntityItem.",
   "expect": "match",
   "type": "Data",
@@ -1134,6 +1139,10 @@
  },
  {
   "abap": "DATA something TYPE STANDARD TABLE OF  WITH DEFAULT KEY.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "DATA a TYPE i VALUE - 1.",
   "expect": "unknown"
  },
  {

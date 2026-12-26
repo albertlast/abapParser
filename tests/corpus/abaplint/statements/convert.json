@@ -60,6 +60,11 @@
   "type": "Convert"
  },
  {
+  "abap": "CONVERT UTCLONG ls_foo-ref->stamp\n    INTO DATE <ls_bar>-date\n    TIME <ls_bar>-time\n    FRACTIONAL SECONDS DATA(frac)\n    DAYLIGHT SAVING TIME DATA(dst)\n    TIME ZONE sy-zonlo.",
+  "expect": "match",
+  "type": "Convert"
+ },
+ {
   "abap": "CONVERT DATE dat TIME tim TIME ZONE tz INTO UTCLONG ts.",
   "expect": "match",
   "type": "Convert",

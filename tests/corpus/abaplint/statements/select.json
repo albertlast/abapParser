@@ -1000,6 +1000,26 @@
   "type": "Select"
  },
  {
+  "abap": "SELECT SINGLE objnr FROM jest WHERE objnr = @('OR' && lv_obj(12) ) INTO @DATA(ls_row).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT SINGLE objnr FROM jest WHERE objnr = @( 'OR' && lv_obj(12) ) INTO @DATA(ls_row).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT a~f1,a~f2,( a~f1 && a~f2 ) AS combined INTO TABLE @DATA(lt_tab) FROM t1 AS a.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT a~f1,a~f2, ( a~f1 && a~f2 ) AS combined INTO TABLE @DATA(lt_tab) FROM t1 AS a.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
   "abap": "SELECT * BYPASSING BUFFER FROM ztab INTO TABLE @DATA(lt_r) WHERE col = @lv_v.",
   "expect": "match",
   "type": "Select"
@@ -1640,6 +1660,73 @@
   "expect": "match",
   "type": "Select",
   "release": "OpenABAP"
+ },
+ {
+  "abap": "SELECT CAST( object_id AS CHAR( @lc_i_10 ) ) AS low FROM toa01 INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( object_id AS CHAR( @zif_const=>len ) ) AS low FROM toa01 INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( object_id AS NUMC( @lc_len ) ) AS low FROM toa01 INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS DEC( @lc_len, @lc_dec ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS DEC( 13, @lc_dec ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT 'I' AS sign,\n          'EQ' AS option,\n          CAST( object_id AS CHAR( @lc_i_10 ) ) AS low,\n          '0000000000' AS high\n     FROM toa01\n     WHERE ar_date IN @iv_rg_ar_date\n     INTO TABLE @DATA(lt_rg_toa01_tknum).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS CURR( 13, 2 ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS QUAN( @lc_len, @lc_dec ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS CURR ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS DEC( 13 ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS QUAN( 13 ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT CAST( amount AS CURR( 13, ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT CAST( amount AS QUAN( lc_len ) ) AS a FROM ztab INTO TABLE @DATA(lt).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT CAST( object_id AS CHAR( lc_i_10 ) ) AS low FROM toa01 INTO TABLE @DATA(lt).",
+  "expect": "unknown"
  },
  {
   "abap": "SELECT company, category, item, price, row_number( ) over( ) AS rn FROM @ztable AS t ORDER BY rn INTO TABLE @DATA(result).",
@@ -2627,6 +2714,42 @@
   "minRelease": "v751"
  },
  {
+  "abap": "SELECT col FROM ztab ORDER BY col INTO TABLE @DATA(lt_r) OFFSET 5 UP TO 10 ROWS.",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v751"
+ },
+ {
+  "abap": "SELECT col FROM ztab ORDER BY (lv_dyn) INTO CORRESPONDING FIELDS OF TABLE @lt_r OFFSET @lv_off UP TO @lv_max ROWS.",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v751"
+ },
+ {
+  "abap": "SELECT FROM ztab FIELDS col ORDER BY col INTO TABLE @DATA(lt_r) OFFSET 5 UP TO 10 ROWS.",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v751"
+ },
+ {
+  "abap": "SELECT col FROM ztab ORDER BY col INTO @DATA(lv_r) OFFSET 5 UP TO 1 ROWS.",
+  "expect": "match",
+  "type": "SelectLoop",
+  "minRelease": "v751"
+ },
+ {
+  "abap": "SELECT col FROM ztab ORDER BY col INTO TABLE @lt OFFSET 5 UP TO 10 ROWS OFFSET 5.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT col FROM ztab ORDER BY col INTO TABLE @lt UP TO 10 ROWS OFFSET 5 UP TO 10 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE @lt_tadir ORDER BY obj_name OFFSET 5 UP TO 10 ROWS.",
+  "expect": "unknown"
+ },
+ {
   "abap": "WITH +cte AS ( SELECT col FROM ztab ) SELECT FROM +cte FIELDS col INTO TABLE @DATA(lt_r).",
   "expect": "match",
   "type": "With"
@@ -2655,6 +2778,76 @@
  {
   "abap": "SELECT field FROM table INTO TABLE lt_table WHERE field IN ( SELECT SINGLE FOR UPDATE * FROM ztab WHERE field = lv_field ).",
   "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir ORDER BY obj_name UP TO 100 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir ORDER BY PRIMARY KEY UP TO 100 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir ORDER BY obj_name UP TO lv_n ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir ORDER BY obj_name DESCENDING UP TO 10 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir ORDER BY obj_name, pgmid UP TO 10 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir WHERE obj_name = 'X' ORDER BY obj_name UP TO 100 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE @lt_tadir ORDER BY obj_name UP TO 10 ROWS OFFSET 5.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE @lt_tadir ORDER BY obj_name OFFSET 5.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO ls_tadir ORDER BY obj_name UP TO 10 ROWS.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT FROM tadir FIELDS * ORDER BY obj_name UP TO 10 ROWS INTO TABLE @lt_tadir.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir UP TO 100 ROWS ORDER BY obj_name.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM tadir UP TO 100 ROWS INTO TABLE lt_tadir WHERE obj_name = 'X' ORDER BY PRIMARY KEY.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM tadir ORDER BY obj_name INTO TABLE @lt_tadir UP TO 100 ROWS.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM tadir FIELDS * ORDER BY obj_name INTO TABLE @lt_tadir UP TO 10 ROWS OFFSET 2.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE lt_tadir ORDER BY obj_name pgmid DESCENDING object.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM tadir INTO TABLE @lt_tadir ORDER BY obj_name, pgmid DESCENDING.",
+  "expect": "match",
+  "type": "Select"
  },
  {
   "abap": "SELECT ABAP FROM ztab INTO @wa.",
@@ -2868,6 +3061,11 @@
  },
  {
   "abap": "SELECT CONDITION FROM ztab INTO @wa.",
+  "expect": "match",
+  "type": "SelectLoop"
+ },
+ {
+  "abap": "SELECT CONNECTION FROM ztab INTO @wa.",
   "expect": "match",
   "type": "SelectLoop"
  },
@@ -4014,10 +4212,6 @@
   "expect": "unknown"
  },
  {
-  "abap": "SELECT CONNECTION FROM ztab INTO @wa.",
-  "expect": "unknown"
- },
- {
   "abap": "SELECT EXCEPT FROM ztab INTO @wa.",
   "expect": "unknown"
  },
@@ -4281,6 +4475,11 @@
  },
  {
   "abap": "SELECT SINGLE CONDITION FROM ztab INTO @wa.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT SINGLE CONNECTION FROM ztab INTO @wa.",
   "expect": "match",
   "type": "Select"
  },
@@ -5415,10 +5614,6 @@
  },
  {
   "abap": "SELECT SINGLE CASE FROM ztab INTO @wa.",
-  "expect": "unknown"
- },
- {
-  "abap": "SELECT SINGLE CONNECTION FROM ztab INTO @wa.",
   "expect": "unknown"
  },
  {
@@ -7399,6 +7594,290 @@
  },
  {
   "abap": "SELECT zcol FROM ztab WHERE zc = STRING`abc` INTO TABLE @itab.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab AS t1\n  INNER JOIN db2 AS t2\n    ON t1~f1 && 'X' = t2~f1\n  FIELDS 'X' && f1 AS foo\n  INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab AS t1 INNER JOIN db2 AS t2 ON 'X' && t1~f1 = t2~f1 FIELDS t1~f1 INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab AS t1 INNER JOIN db2 AS t2 ON t1~f1 && t1~f2 = t2~f1 FIELDS t1~f1 INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab FIELDS f1 WHERE f1 && 'X' = 'AX' INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab FIELDS f1 WHERE f1 && @lv = 'AX' INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab FIELDS f1 WHERE @lv && f1 = 'XA' INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM dbdtab FIELDS f1 WHERE f1 && 'X' && f1 = 'AXA' INTO TABLE @DATA(itab).",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT f1 FROM dbdtab INTO TABLE @itab WHERE f1 && 'X' = 'AX'.",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v750"
+ },
+ {
+  "abap": "SELECT FROM dbdtab AS t1 INNER JOIN db2 AS t2 ON t1~f1 = t2~f1 && 'X' FIELDS t1~f1 INTO TABLE @DATA(itab).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT FROM dbdtab FIELDS f1 WHERE f1 = f2 && 'X' INTO TABLE @DATA(itab).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a,@c_b).",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v740sp05"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a,@c_b,\n                                                         @c_c).",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v740sp05"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a, @c_b).",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v740sp05"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a, @c_b, @c_c).",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v740sp05"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a,@c_b.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a,,@c_b).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM jest INTO TABLE @DATA(lt) WHERE stat IN (@c_a,@ c_b).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT SINGLE objnr FROM jest\n  WHERE objnr = @( 'OR' && lv_aufnr ) AND stat = 'I0010'\n  INTO @DATA(ls).",
+  "expect": "match",
+  "type": "Select",
+  "release": "v750"
+ },
+ {
+  "abap": "SELECT value FROM tab\n  WHERE param EQ ( CASE @lv_user WHEN 'A' THEN 'X' WHEN 'B' THEN 'Y'\n                   ELSE @space END )\n  ORDER BY werks\n  INTO @lv.",
+  "expect": "match",
+  "type": "SelectLoop",
+  "minRelease": "v755"
+ },
+ {
+  "abap": "SELECT a~f1, c~f2 FROM a\n  INNER JOIN b ON b~id = a~id\n  INNER JOIN c JOIN d ON c~k = d~k ON c~k = a~k\n  WHERE a~f1 = @lv INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select",
+  "release": "v740sp05"
+ },
+ {
+  "abap": "SELECT a~f1 FROM a INNER JOIN c LEFT OUTER JOIN d JOIN e ON d~k = e~k ON c~k = d~k ON c~k = a~k INTO TABLE @DATA(lt).",
+  "expect": "match",
+  "type": "Select",
+  "release": "v740sp05"
+ },
+ {
+  "abap": "SELECT a~f1 INTO TABLE lt FROM a INNER JOIN c JOIN d ON c~k = d~k ON c~k = a~k.",
+  "expect": "match",
+  "type": "Select",
+  "release": "v702"
+ },
+ {
+  "abap": "SELECT value FROM tab WHERE param EQ ( CASE @lv_user WHEN 'A' THEN 'X' END INTO @lv.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT value FROM tab WHERE param EQ (CASE @lv_user WHEN 'A' THEN 'X' END ) INTO @lv.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT f1 f2( f3 + f4 ) FROM t INTO TABLE lt.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT f1, f2( f3 + f4 ) FROM t INTO TABLE @lt.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT a~f1 FROM a INNER JOIN c JOIN d ON c~k = d~k WHERE a~f1 = @lv INTO TABLE @DATA(lt).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT a~f1 FROM a INNER JOIN c JOIN d ON c~k = d~k ON c~k = a~k ON a~k = d~k INTO TABLE @DATA(lt).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table INTO TABLE lt WHERE project_id EQ lif_profile~mh_data->mv_project_id.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table INTO TABLE lt WHERE project_id EQ /foo/if_profile~mh_data->mv_project_id.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table INTO TABLE lt WHERE project_id EQ lif_profile~mh_data->ms_data-project_id AND ext~f = 'A'.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table INTO TABLE lt WHERE project_id IN lif_profile~mh_data->mt_range.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table INTO TABLE lt WHERE project_id BETWEEN lif_profile~mh_data->mv_low AND lif_profile~mh_data->mv_high.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table INTO TABLE lt WHERE project_id EQ lif_profile~mh_data->.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT * FROM zsome_table WHERE project_id EQ @lif_profile~mh_data-> INTO TABLE @lt.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "SELECT SINGLE FROM ztab FIELDS @abap_true WHERE a = @b INTO @DATA(r) PRIVILEGED ACCESS.",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v758"
+ },
+ {
+  "abap": "SELECT FROM ztab FIELDS * WHERE a = @b ORDER BY a INTO CORRESPONDING FIELDS OF TABLE @DATA(r) PRIVILEGED ACCESS.",
+  "expect": "match",
+  "type": "Select",
+  "minRelease": "v758"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO CORRESPONDING FIELDS OF TABLE @lt WHERE connection IN @s10_conn.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO TABLE @lt WHERE connection = @space.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO TABLE lt WHERE connection = space.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO TABLE @lt WHERE field = @space AND connection = @space.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab WHERE connection = @space INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT SINGLE * FROM zdbtab INTO @ls WHERE connection = @space.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT field connection FROM zdbtab INTO TABLE lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT field, connection FROM zdbtab INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT connection, field FROM zdbtab INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT FROM zdbtab FIELDS field, connection INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO TABLE @lt ORDER BY connection.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO TABLE lt ORDER BY field connection DESCENDING.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INTO TABLE @lt ORDER BY field, connection.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab ORDER BY connection INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT field FROM zdbtab INTO TABLE @lt GROUP BY connection.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT field FROM zdbtab INTO TABLE lt GROUP BY field connection.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT field FROM zdbtab INTO TABLE @lt GROUP BY field, connection.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INNER JOIN zother ON connection = field INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab INNER JOIN zother ON field = connection INTO TABLE @lt.",
+  "expect": "match",
+  "type": "Select"
+ },
+ {
+  "abap": "SELECT * FROM zdbtab AS a INNER JOIN zother AS b ON a~connection = b~connection INTO TABLE @lt.",
   "expect": "match",
   "type": "Select"
  }

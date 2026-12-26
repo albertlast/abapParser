@@ -100,6 +100,21 @@
   "type": "Parameter"
  },
  {
+  "abap": "PARAMETERS p1 TYPE c LENGTH k3.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS p2 TYPE c LENGTH cs-i LOWER CASE.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS p3 TYPE c LENGTH lif=>gc_len.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
   "abap": "PARAMETERS moo-boo LIKE foo-bar.",
   "expect": "match",
   "type": "Parameter"
@@ -126,6 +141,26 @@
  },
  {
   "abap": "PARAMETERS value TYPE p LENGTH 5 DECIMALS 1.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS value TYPE p LENGTH 5 DECIMALS k3 DEFAULT 1.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS value TYPE p DECIMALS cs-i LENGTH 5.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS value TYPE p DECIMALS lif=>g.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS value TYPE p DECIMALS '3' OBLIGATORY.",
   "expect": "match",
   "type": "Parameter"
  },
@@ -205,9 +240,78 @@
   "type": "Parameter"
  },
  {
+  "abap": "PARAMETERS p_a AS CHECKBOX USER-COMMAND =ente.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS p_b RADIOBUTTON GROUP g1 DEFAULT 'X' USER-COMMAND =ente MODIF ID m01.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS p_c AS CHECKBOX USER-COMMAND cli-.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS p_c AS CHECKBOX USER-COMMAND cli+ MODIF ID m01.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
+  "abap": "PARAMETERS p_c AS CHECKBOX USER-COMMAND text-013.",
+  "expect": "match",
+  "type": "Parameter"
+ },
+ {
   "abap": "PARAMETERS p_insp TYPE sciins_inf-inspecname OBLIGATORY.",
   "expect": "unknown",
   "release": "Newest",
   "lang": "Cloud"
+ },
+ {
+  "abap": "PARAMETERS p TYPE i DEFAULT - 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE c LENGTH k3 + 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS 1 + 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS k3 + 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS - 3.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS ( 3 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS lcl=>m( ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS strlen( 'abc' ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS CONV i( 3 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE p DECIMALS |3|.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "PARAMETERS p TYPE c LENGTH 9 VISIBLE LENGTH k3.",
+  "expect": "unknown"
  }
 ]

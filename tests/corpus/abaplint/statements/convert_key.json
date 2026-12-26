@@ -1,0 +1,51 @@
+[
+ {
+  "abap": "CONVERT KEY OF zi_root FROM pid TO DATA(key).",
+  "expect": "match",
+  "type": "ConvertKey"
+ },
+ {
+  "abap": "CONVERT KEY OF /foo/bar FROM ls_mapped-pid TO ls_key.",
+  "expect": "match",
+  "type": "ConvertKey"
+ },
+ {
+  "abap": "CONVERT KEY OF (entity_name) FROM pid TO key.",
+  "expect": "match",
+  "type": "ConvertKey"
+ },
+ {
+  "abap": "CONVERT KEY OF (ls_entity-name) FROM <pid> TO DATA(key).",
+  "expect": "match",
+  "type": "ConvertKey"
+ },
+ {
+  "abap": "CONVERT KEY OF ('ZI_ROOT') FROM pid TO key.",
+  "expect": "match",
+  "type": "ConvertKey"
+ },
+ {
+  "abap": "CONVERT KEY OF zi_root FROM pid TO key.",
+  "expect": "match",
+  "type": "ConvertKey",
+  "release": "OpenABAP"
+ },
+ {
+  "abap": "CONVERT KEY OF zi_root FROM pid TO DATA(key).",
+  "expect": "match",
+  "type": "ConvertKey",
+  "minRelease": "v754"
+ },
+ {
+  "abap": "CONVERT KEY OF (entity_name) FROM pid TO key.",
+  "expect": "match",
+  "type": "ConvertKey",
+  "minRelease": "v754"
+ },
+ {
+  "abap": "CONVERT KEY OF zi_root FROM pid TO key.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "KeyUser"
+ }
+]

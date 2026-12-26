@@ -158,5 +158,21 @@
   "type": "Raise",
   "release": "Newest",
   "lang": "KeyUser"
+ },
+ {
+  "abap": "RAISE 01.",
+  "expect": "match",
+  "type": "Raise"
+ },
+ {
+  "abap": "RAISE 99.",
+  "expect": "match",
+  "type": "Raise"
+ },
+ {
+  "abap": "RAISE 01.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
  }
 ]

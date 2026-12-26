@@ -55,6 +55,21 @@
   "type": "Loop"
  },
  {
+  "abap": "LOOP AT lt_lines INTO ls_line WHERE NOT NOT moo = boo.",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
+  "abap": "LOOP AT lt_lines INTO ls_line WHERE NOT NOT NOT moo = boo.",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
+  "abap": "LOOP AT lt_lines INTO ls_line WHERE NOT NOT ( moo = boo OR foo = bar ).",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
   "abap": "loop at it_foo assigning <bar> casting.",
   "expect": "match",
   "type": "Loop"
@@ -145,6 +160,26 @@
   "type": "Loop"
  },
  {
+  "abap": "LOOP AT tab INTO DATA(r) GROUP BY r-k DESCENDING INTO DATA(g).",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
+  "abap": "LOOP AT tab ASSIGNING FIELD-SYMBOL(<r>) GROUP BY ( k = <r>-k ) DESCENDING WITHOUT MEMBERS REFERENCE INTO DATA(gref).",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
+  "abap": "LOOP AT tab INTO DATA(t) GROUP BY t-k ASCENDING AS TEXT INTO DATA(gt).",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
+  "abap": "LOOP AT tab INTO DATA(t) GROUP BY t-k DESCENDING AS TEXT.",
+  "expect": "match",
+  "type": "Loop"
+ },
+ {
   "abap": "LOOP AT lt_packages ASSIGNING FIELD-SYMBOL(<package>).",
   "expect": "match",
   "type": "Loop",
@@ -163,6 +198,30 @@
   "minRelease": "v740sp02"
  },
  {
+  "abap": "LOOP AT itab ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "Loop",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "LOOP AT itab ASSIGNING <fs> ELSE UNASSIGN WHERE k = 1.",
+  "expect": "match",
+  "type": "Loop",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "LOOP AT itab ASSIGNING <fs> CASTING ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "Loop",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "LOOP AT itab INTO wa WHERE k = 1 EQUIV n = 2.",
+  "expect": "match",
+  "type": "Loop",
+  "minRelease": "v702"
+ },
+ {
   "abap": "LOOP AT table[] INTO bar.",
   "expect": "match",
   "type": "Loop",
@@ -173,5 +232,21 @@
   "expect": "unknown",
   "release": "Newest",
   "lang": "KeyUser"
+ },
+ {
+  "abap": "LOOP AT itab ASSIGNING <fs> WHERE k = 1 ELSE UNASSIGN.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "LOOP AT itab INTO wa ELSE UNASSIGN.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "LOOP AT itab INTO wa WHERE k = 1 EQUIV n = 2 EQUIV n = 3.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "LOOP AT itab INTO wa WHERE k = 1 EQUIV.",
+  "expect": "unknown"
  }
 ]

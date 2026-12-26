@@ -35,6 +35,51 @@
   "type": "Move"
  },
  {
+  "abap": "x = bit-set( 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = BIT-SET( val = 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = bit-set( lv_i + 1 ) BIT-AND y.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = BIT-NOT bit-set( 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = boolx( bool = i = 1 bit = 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = boolx( bool = i = 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = boolx( bool = i IS INITIAL ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = BOOLX( bit = 2 bool = i = 1 AND j < 3 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = boolx( bool = line_exists( itab[ 1 ] ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
   "abap": "rs_data-compressed_len = xstrlen( foo ).",
   "expect": "match",
   "type": "Move"
@@ -131,6 +176,66 @@
  },
  {
   "abap": "rv_res = BIT-NOT iv_x.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT BIT-NOT iv_x.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT BIT-NOT BIT-NOT iv_x.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = iv_x BIT-AND BIT-NOT BIT-NOT iv_y.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT BIT-NOT bit-set( 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT CONV xstring( iv_x ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT VALUE xstring( ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT COND xstring( WHEN i = 1 THEN iv_x ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT SWITCH xstring( i WHEN 1 THEN iv_x ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT REDUCE xstring( INIT r = VALUE xstring( ) FOR j = 1 UNTIL j > 2 NEXT r = iv_x ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT EXACT xstring( iv_x ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = BIT-NOT BIT-NOT CONV xstring( iv_x ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "rv_res = iv_x BIT-AND BIT-NOT CONV xstring( iv_x ).",
   "expect": "match",
   "type": "Move"
  },
@@ -270,6 +375,56 @@
   "type": "Move"
  },
  {
+  "abap": "stref = NEW ty( LET a = 1 IN f = a ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "iref = NEW i( LET a = 1 IN a + 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "tref = NEW string_table( LET h = `x` IN ( h ) ( h ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "tref = NEW string_table( FOR k = 1 THEN k + 1 WHILE k < 3 ( |{ k }| ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "ttref = NEW tty( LET n = 1 IN FOR o IN tab ( f = n ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "ttref = NEW tty( ( LINES OF tab ) ( ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "stref = NEW ty( BASE st f = 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "oref = NEW lcl( LET a = 1 IN ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "oref = NEW #( LET a = 1 b = 2 IN ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "ttref = NEW tty( f = 1 ( s = `a` ) ( s = `b` ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
   "abap": "DATA(lt_list) = VALUE mo_out->ty_list_tt( ( 1 ) ).",
   "expect": "match",
   "type": "Move"
@@ -380,12 +535,27 @@
   "type": "Move"
  },
  {
+  "abap": "x = REDUCE i( INIT s = 0 <z> TYPE ty_row FOR i = 1 UNTIL i > 3 NEXT <z> = t[ i ] s = s + <z>-n ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = REDUCE i( INIT s = 0 <z> = t[ 1 ] FOR i = 1 UNTIL i > 3 NEXT <z> = t[ i ] s = s + <z>-n ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
   "abap": "gp_amount_sp = REDUCE #(\n    INIT x TYPE vbrk-netwr\n    FOR <i> IN invoices\n    WHERE ( vtweg = '20' )\n    NEXT x = x + <i>-kwert ).",
   "expect": "match",
   "type": "Move"
  },
  {
   "abap": "DATA(lr_sdf) = REF #( foobar OPTIONAL ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "DATA(lr_sdf) = REF #( itab[ 4 ] DEFAULT dref ).",
   "expect": "match",
   "type": "Move"
  },
@@ -406,6 +576,41 @@
  },
  {
   "abap": "et_errors = CORRESPONDING #( lt_errors MAPPING company_code = doc-bukrs fiscal_year = doc-gjahr ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( d1 MAPPING ( sub2 = sub MAPPING x = a ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( d1 MAPPING ( sub2 = sub ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( d1 MAPPING ( sub2 = sub EXCEPT y ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( d1 MAPPING ( sub2 = sub MAPPING x = a EXCEPT * ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( d1 MAPPING k = l ( sub2 = sub MAPPING x = a y = b ) ( tab2 = tab MAPPING z = c ) EXCEPT m ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( d1 MAPPING ( sub2 = sub MAPPING ( deep2 = deep MAPPING x = a ) ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "d2 = CORRESPONDING #( DEEP d1 MAPPING ( tab2 = tab MAPPING x = a EXCEPT y ) ).",
   "expect": "match",
   "type": "Move"
  },
@@ -670,6 +875,76 @@
   "type": "Move"
  },
  {
+  "abap": "lv_val = lt_tab[ key1 = 'ABC']-field.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = lt_tab[ key1 = 'ABC' ]-field.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = lt_tab[ key1 = 'ABC']-field / 10.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = lt_tab[ key1 = 'ABC' ]-field / 10.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = |{ lv_num WIDTH = 10 ALIGN = RIGHT PAD = '0'}|.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = |{ lv_num WIDTH = 10 ALIGN = RIGHT PAD = '0' }|.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = |{ `0`}|.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "lv_val = |{ 'a'}x{ 'b' }|.",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = COND #( WHEN x = 0 THEN LET h = 5 IN h * 2 ELSE 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = COND #( WHEN x = 0 THEN 1 ELSE LET k = 5 IN k * 2 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = COND #( LET a = 1 IN WHEN x = a THEN LET b = 2 IN a + b ELSE LET c = 3 IN a + c ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = COND #( WHEN x = 0 THEN LET t = 1 IN THROW zcx_foo( ) ELSE 1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = SWITCH #( x WHEN 0 THEN LET m = 4 IN m ELSE LET n = 5 IN n ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = SWITCH #( LET a = 1 IN x WHEN a THEN LET b = 2 IN a + b WHEN 2 THEN 3 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
   "abap": "lo_foo = NEW zcl_class( ).",
   "expect": "match",
   "type": "Move",
@@ -880,6 +1155,18 @@
   "minRelease": "v740sp02"
  },
  {
+  "abap": "ct_usage[ TABLE KEY name id = c_excel ]-enabled = abap_false.",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp02"
+ },
+ {
+  "abap": "foo = bar[ TABLE KEY primary_key COMPONENTS id = 2 ].",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp02"
+ },
+ {
   "abap": "e_object->mt_toolbar[ function = <tb>-function ]-disabled = abap_true.",
   "expect": "match",
   "type": "Move",
@@ -983,6 +1270,30 @@
  },
  {
   "abap": "target[] = FILTER #( lt_tab[] IN lt_tab2[] WHERE field = var ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "DATA(u) = FILTER #( t USING KEY primary_key EXCEPT WHERE a = 'b' ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "DATA(v) = FILTER #( t USING KEY primary_key EXCEPT IN w WHERE a = a ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "DATA(x) = FILTER #( t EXCEPT USING KEY primary_key WHERE a = 'b' ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "DATA(y) = FILTER #( t EXCEPT IN w USING KEY primary_key WHERE a = a ).",
   "expect": "match",
   "type": "Move",
   "minRelease": "v740sp08"
@@ -1150,9 +1461,31 @@
   "release": "v740sp08"
  },
  {
+  "abap": "FINAL(x) = 41.",
+  "expect": "match",
+  "type": "Move",
+  "release": "v756"
+ },
+ {
+  "abap": "x = utclong_current( ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v750"
+ },
+ {
   "abap": "lv_foo *= 2.",
   "expect": "unknown",
   "release": "v702"
+ },
+ {
+  "abap": "x = bit-set( 1 ).",
+  "expect": "unknown",
+  "release": "v700"
+ },
+ {
+  "abap": "x = boolx( bool = i = 1 ).",
+  "expect": "unknown",
+  "release": "v700"
  },
  {
   "abap": "move 2 to lv_foo.",
@@ -1287,6 +1620,23 @@
   "release": "v757"
  },
  {
+  "abap": "ref->(comp_name) = 5.",
+  "expect": "match",
+  "type": "Move",
+  "release": "v756"
+ },
+ {
+  "abap": "result = ref->('comp').",
+  "expect": "match",
+  "type": "Move",
+  "release": "v756"
+ },
+ {
+  "abap": "ref->(comp_name) = 5.",
+  "expect": "unknown",
+  "release": "v755"
+ },
+ {
   "abap": "result = ref->( comp ).",
   "expect": "unknown",
   "release": "v757"
@@ -1360,5 +1710,552 @@
   "abap": "struc-(comp ) = 5.",
   "expect": "unknown",
   "release": "v757"
+ },
+ {
+  "abap": "x = CONV i( LET s = 1 <s> = t[ 1 ] IN s ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = CONV i( LET type = 1 IN type ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = EXACT #( LET h = '5' IN h ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = EXACT i( LET k = 5 IN k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = EXACT i( LET a = 1 b = a IN a + b ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = REDUCE i( LET a = 1 IN INIT s TYPE i z = 0 <z> TYPE ty_row FOR j = 0 WHILE j < 3 NEXT s = s + a ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t = VALUE #( FOR j = 1 THEN j + 1 UNTIL j > 3 LET s = j IN ( s ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "x = CONV i( LET s TYPE i IN 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "x = CONV i( LET a = 1 s TYPE i IN 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "x = CONV i( LET <s> TYPE i IN 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "x = REDUCE i( LET a TYPE i IN INIT s = 0 FOR j = 0 UNTIL j > 3 NEXT s = s + 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "x = REDUCE i( INIT s = 0 FOR j TYPE i UNTIL s > 3 NEXT s = s + 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "x = REDUCE i( INIT s = 0 FOR j TYPE i THEN j + 1 WHILE s < 3 NEXT s = s + 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "x = REDUCE i( INIT s = 0 FOR <j> TYPE i UNTIL s > 3 NEXT s = s + 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = VALUE #( FOR j TYPE i UNTIL j > 3 ( j ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t = VALUE #( FOR j = 1 UNTIL j > 3 LET s TYPE i IN ( s ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "lt = CORRESPONDING #( BASE ( lt ) lt_tmp MAPPING ind = DEFAULT 'C' ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v758"
+ },
+ {
+  "abap": "lt = CORRESPONDING #( lt_tmp MAPPING ind = src DEFAULT 'C' other = DEFAULT lv ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v758"
+ },
+ {
+  "abap": "lt = CORRESPONDING #( lt_tmp MAPPING DEFAULT 'C' ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "lt = CORRESPONDING #( lt_tmp MAPPING ind DEFAULT 'C' ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING uniq = rows DISCARDING DUPLICATES ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING uniq = rows DISCARDING DUPLICATES b = a ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING ( uniq = rows DISCARDING DUPLICATES MAPPING n = n ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING ( uniq = rows DISCARDING DUPLICATES EXCEPT n ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING ( uniq = rows DISCARDING DUPLICATES MAPPING n = n EXCEPT k ) b = a ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING ( uniq = rows DISCARDING DUPLICATES ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "dst = CORRESPONDING #( src MAPPING uniq = rows DEFAULT def DISCARDING DUPLICATES ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( EXACT s1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( EXACT DEEP s1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( DEEP EXACT s1 ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t2 = CORRESPONDING #( EXACT DEEP t1 DISCARDING DUPLICATES ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( exact ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( deep ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( t1 FROM t2 USING key = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t1 = CORRESPONDING #( t1 FROM t2 USING a = a b = b ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t3 = CORRESPONDING ty_tab( t1 FROM t2 USING KEY primary_key key = k ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( t1 FROM t2 USING KEY sec a = b MAPPING c = d EXCEPT e ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( APPENDING ( t2 ) t1 ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v756"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( APPENDING BASE ( t2 ) t1 ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v756"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( DEEP APPENDING ( s2 ) s1 ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v756"
+ },
+ {
+  "abap": "s2 = CORRESPONDING #( DEEP APPENDING BASE ( s2 ) s1 MAPPING a = b ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v756"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( APPENDING t1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( t1 FROM t2 USING ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "t3 = CORRESPONDING #( t1 FROM t2 USING KEY sec ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "DATA(lt_sum) = VALUE ty_tab(\n  FOR GROUPS <key> OF <g> IN lt_src WHERE ( pos = 'C' )\n      GROUP BY ( id = <g>-id )\n  LET line = REDUCE #( INIT l TYPE ty_line FOR <m> IN GROUP <key>\n                       NEXT l-id = <m>-id l-qty = l-qty + <m>-qty )\n  IN ( line ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "lt = VALUE #( FOR GROUPS g OF w IN lt_src WHERE ( pos = 'C' ) GROUP BY w-id ( id = g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "lt = VALUE #( FOR GROUPS g OF w IN lt_src WHERE pos = 'C' GROUP BY w-id ( id = g ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t FROM 1 TO 3 GROUP BY a-n ( g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t USING KEY s GROUP BY a-n ( g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t INDEX INTO idx GROUP BY a-n ( idx ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t TO 5 FROM 1 USING KEY s INDEX INTO idx WHERE ( n > 1 ) GROUP BY a-n ( g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS OF a IN t GROUP BY a-n ( a-n ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS OF <a> IN t GROUP BY ( k = <a>-k n = <a>-n ) ASCENDING ( <a>-n ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t GROUP BY a-n MOD 2 ( g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t GROUP BY COND i( WHEN a-n > 1 THEN 1 ELSE 2 ) ( g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t GROUP BY a-n + 1 DESCENDING WITHOUT MEMBERS LET x = 1 IN ( g + x ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t GROUP BY |{ a-k }x| ASCENDING AS TEXT ( strlen( g ) ) ).",
+  "expect": "match",
+  "type": "Move",
+  "release": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t STEP 2 GROUP BY a-n ( g ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "r = REDUCE i( INIT z = 0 FOR GROUPS OF a IN t INDEX INTO i STEP 2 GROUP BY a-n MOD 2 NEXT z = z + i ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t WHERE ( n > 1 ) FROM 1 GROUP BY a-n ( g ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t FROM 1 FROM 2 GROUP BY a-n ( g ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g a IN t GROUP BY a-n ( g ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR GROUPS g OF a IN t GROUP BY a-a FOR GROUPS h OF b IN GROUP g GROUP BY b-b ( a = g b = h ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "u = VALUE #( FOR GROUPS g OF a IN t GROUP BY a-a FOR GROUPS h OF b IN GROUP g WHERE ( n > 1 ) GROUP BY b-b FOR c IN GROUP h ( c ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "u = VALUE #( FOR GROUPS g OF a IN t GROUP BY a-a FOR GROUPS OF b IN GROUP g INDEX INTO i GROUP BY b-b ( b ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v740sp08"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t ( 1 ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS OF a IN t ( 1 ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "i = VALUE #( FOR GROUPS g OF a IN t LET x = 1 IN ( x ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "r = REDUCE i( INIT z = 0 FOR GROUPS g OF a IN t WHERE ( n = 1 ) NEXT z = z + 1 ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t USING KEY s ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t USING KEY (name) ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t FROM 1 TO 5 USING KEY s ) ( k = 'A' ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t USING KEY s TO 5 FROM 1 ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t STEP 2 ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t STEP i + 1 ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t FROM 1 TO 5 STEP 2 ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t FROM 1 TO 5 STEP 2 USING KEY s ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t TO 5 USING KEY (name) STEP 2 FROM 1 ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t STEP ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t STEP 2 STEP 2 ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( ( LINES OF t USING KEY ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t INDEX INTO i USING KEY s ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t USING KEY s INDEX INTO i ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR <a> IN t INDEX INTO i USING KEY s FROM 1 TO 5 WHERE ( n > 1 ) ( k = <a>-k n = i ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t TO 5 FROM 1 ( a ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t USING KEY (name) ( a ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t INDEX INTO i USING KEY (name) ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t FROM 1 USING KEY s ( a ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t FROM 1 INDEX INTO i ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t TO 2 USING KEY (name) FROM 1 INDEX INTO i WHERE ( n > 1 ) ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t STEP 2 ( a ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t STEP -1 WHERE ( n > 1 ) ( a ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t FROM 1 TO 5 STEP 2 ( a ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t STEP 2 FROM 1 ( a ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t INDEX INTO i USING KEY s STEP 2 ( n = i ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "r = REDUCE i( INIT z = 0 FOR a IN t INDEX INTO i USING KEY s STEP 2 NEXT z = z + i ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t STEP 2 INDEX INTO i ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t USING KEY s STEP 2 INDEX INTO i ( k = a-k n = i ) ).",
+  "expect": "match",
+  "type": "Move",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t WHERE ( n > 1 ) STEP 2 ( a ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t USING KEY s USING KEY s ( a ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t STEP ( a ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t WHERE ( n > 1 ) FROM 1 ( a ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t FROM 1 FROM 1 ( a ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "u = VALUE #( FOR a IN t FROM 1 USING KEY s USING KEY s ( a ) ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ref = NEW string( tab[ 1 ] OPTIONAL ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ref = NEW string( tab[ 1 ] DEFAULT x ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ref = NEW tt( BASE tab ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ref = NEW tt( LET a = tab IN BASE a ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ref = NEW lcl( LET IN ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ref = NEW tt( FOR a IN tab ).",
+  "expect": "unknown"
  }
 ]

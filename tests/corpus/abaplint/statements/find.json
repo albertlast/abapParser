@@ -113,5 +113,10 @@
   "abap": "FIND FIRST OCCURRENCE OF moo IN TABLE tab FROM iv_from + 1 TO lv_until IN BYTE MODE MATCH LINE rv_row.",
   "expect": "match",
   "type": "Find"
+ },
+ {
+  "abap": "FIND FIRST OCCURRENCE OF lv_foo IN TABLE lt_bar FROM <ls_moo>-line OFFSET <ls_moo>-offset MATCH LINE lv_line.",
+  "expect": "match",
+  "type": "Find"
  }
 ]

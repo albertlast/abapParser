@@ -1,6 +1,6 @@
 //! The grammar of CDS data definitions.
 //!
-//! Generated from the CDS parser of abaplint 2.120.105
+//! Generated from the CDS parser of abaplint 2.120.154
 //! (<https://github.com/abaplint/abaplint>, MIT, Copyright (c) 2015 Lars Hvam)
 //! by tools/gen-grammar.mjs --cds, maintained by hand since.
 
@@ -105,7 +105,7 @@ fn cds_annotate() -> Rule {
         E::CDSName,
         "WITH",
         "{",
-        plus(seq!(E::CDSElement, ";")),
+        star(seq!(E::CDSElement, ";")),
         "}",
         opt(";")
     )
@@ -2733,12 +2733,14 @@ fn cds_source() -> Rule {
             star(E::CDSJoin),
             ")"
         ),
-        seq!(E::CDSFunction, opt(alt_prio!(E::CDSAs, E::CDSName))),
-        seq!(
-            E::CDSPrefixedName,
-            opt_prio(E::CDSParametersSelect),
-            opt_prio(seq!("[", E::CDSCondition, "]")),
-            opt(alt_prio!(E::CDSAs, E::CDSName))
+        alt!(
+            seq!(
+                E::CDSPrefixedName,
+                opt_prio(E::CDSParametersSelect),
+                opt_prio(seq!("[", E::CDSCondition, "]")),
+                opt(alt_prio!(E::CDSAs, E::CDSName))
+            ),
+            seq!(E::CDSFunction, opt(alt_prio!(E::CDSAs, E::CDSName)))
         )
     )
 }

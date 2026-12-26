@@ -180,6 +180,16 @@
   "type": "Message"
  },
  {
+  "abap": "MESSAGE 'first part of a long text ' & 'second part'(w01) TYPE 'W'.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE 'first part'(w01) & ' second part' TYPE 'W'.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
   "abap": "MESSAGE 'sdf' TYPE 'S'.",
   "expect": "match",
   "type": "Message",
@@ -263,5 +273,77 @@
   "expect": "unknown",
   "release": "Newest",
   "lang": "KeyUser"
+ },
+ {
+  "abap": "MESSAGE 'first part ' & 'second part'(w01 TYPE 'W'.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MESSAGE e001(zz) RAISING 01.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_filename) '128'.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH lv_filename (lv_filename).",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_a) (lv_b) (lv_c) (lv_d).",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (ls_struc-field) lv_b INTO lv_msg.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_filename) RAISING error.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_filename) DISPLAY LIKE 'I'.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE e372(k9) INTO lv_msg WITH (lv_filename).",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE ID lv_id TYPE lv_type NUMBER lv_number WITH (lv_filename) '128' INTO lv_msg.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE ID 'K9' TYPE 'E' NUMBER 372 WITH lv_a (lv_b) RAISING error.",
+  "expect": "match",
+  "type": "Message"
+ },
+ {
+  "abap": "MESSAGE (lv_text) TYPE 'E'.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_a) (lv_b) (lv_c) (lv_d) (lv_e).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_a '128'.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MESSAGE e372(k9) WITH (lv_filename) INTO lv_msg.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
  }
 ]

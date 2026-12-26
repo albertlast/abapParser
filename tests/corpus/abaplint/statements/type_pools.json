@@ -5,6 +5,11 @@
   "type": "TypePools"
  },
  {
+  "abap": "TYPE-POOLS /abc/.",
+  "expect": "match",
+  "type": "TypePools"
+ },
+ {
   "abap": "TYPE-POOLS abap.",
   "expect": "unknown",
   "release": "Newest",

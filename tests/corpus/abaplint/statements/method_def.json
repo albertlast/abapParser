@@ -541,6 +541,18 @@
   "minRelease": "v740sp08"
  },
  {
+  "abap": "CLASS-METHODS calc FOR SCALAR FUNCTION some_ddl_function.",
+  "expect": "match",
+  "type": "MethodDef",
+  "minRelease": "v758"
+ },
+ {
+  "abap": "CLASS-METHODS calc FOR SCALAR FUNCTION /foo/bar.",
+  "expect": "match",
+  "type": "MethodDef",
+  "minRelease": "v758"
+ },
+ {
   "abap": "METHODS test1 FOR TESTING RETURNING VALUE(vbeln) TYPE string.",
   "expect": "unknown"
  },
@@ -570,6 +582,14 @@
  },
  {
   "abap": "METHODS foo EXCEPTIONS bar IMPORTING baz TYPE i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "CLASS-METHODS calc FOR SCALAR FUNCTION.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "CLASS-METHODS calc FOR SCALAR some_ddl_function.",
   "expect": "unknown"
  },
  {

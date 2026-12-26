@@ -65,6 +65,46 @@
   "type": "Field"
  },
  {
+  "abap": "FIELD gs_data-sofen VALUES ('A', 'B', 'C').",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-meins VALUES ('KG ','G  ') ON REQUEST.",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-meins VALUES (NOT 'A', BETWEEN 'B' AND 'D', NOT BETWEEN 'X' AND 'Z').",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-lgort SELECT * FROM t001l WHERE werks = gs_data-werks AND lgort = gs_data-lgort ON REQUEST.",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-dest SELECT * FROM tsp03 WHERE padest = gs_data-dest\n    WHENEVER NOT FOUND SEND ERRORMESSAGE ON INPUT.",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-prio ON INPUT SELECT * FROM zprio WHERE prio = gs_data-prio\n    WHENEVER NOT FOUND SEND ERRORMESSAGE.",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-prio SELECT * FROM zprio WHERE prio = gs_data-prio\n    WHENEVER FOUND SEND WARNING 123 WITH gs_data-prio gs_data-dest.",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
+  "abap": "FIELD gs_data-modus MODULE get_f1_text WITH '0001'.",
+  "expect": "match",
+  "type": "Field"
+ },
+ {
   "abap": "FIELD sdfds MODULE sdfs ON INPUT.",
   "expect": "unknown",
   "release": "Newest",

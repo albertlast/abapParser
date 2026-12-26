@@ -38,5 +38,104 @@
   "abap": "ADD <ledger>-tsl01 THEN <ledger>-tsl02 UNTIL <ledger>-tsl16\n    ACCORDING TO lo=>pos\n    GIVING gs-vas.",
   "expect": "match",
   "type": "Add"
+ },
+ {
+  "abap": "ADD s-wkg001 FROM 1 TO 3 GIVING r.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD s-wkg001 FROM p_from TO p_to GIVING r.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD ls_cosp-wkg001 FROM lv_from\n    TO lv_to\n    GIVING lv_sum.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD row-a THEN row-b UNTIL row-c TO i RANGE row.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD row-a THEN row-b UNTIL row-c GIVING i RANGE row.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD -1 TO i.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD '2' TO i.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD ref->* TO i.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD c+1(2) TO i.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD <fs> TO i.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD text-001 TO i.",
+  "expect": "match",
+  "type": "Add"
+ },
+ {
+  "abap": "ADD i + 1 TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD - i TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD ( i ) TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD abs( i ) TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD bit-set( 1 ) TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD lcl=>get( ) TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD CONV i( c ) TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD |1| TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD c && c TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD BIT-NOT x TO i.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "ADD - 1 TO i.",
+  "expect": "unknown"
  }
 ]

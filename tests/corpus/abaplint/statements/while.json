@@ -23,5 +23,15 @@
   "abap": "WHILE sy-index <= 10\n      VARY foo FROM moo NEXT boo\n      VARY bar FROM baa NEXT caa.",
   "expect": "match",
   "type": "While"
+ },
+ {
+  "abap": "WHILE i < 3 VARY j FROM row-a NEXT row-b RANGE row.",
+  "expect": "match",
+  "type": "While"
+ },
+ {
+  "abap": "WHILE sy-index <= 10\n      VARY foo FROM moo NEXT boo RANGE rng\n      VARY bar FROM baa NEXT caa RANGE rng.",
+  "expect": "match",
+  "type": "While"
  }
 ]

@@ -1,0 +1,29 @@
+[
+ {
+  "abap": "DIVIDE i BY 2.",
+  "expect": "match",
+  "type": "Divide"
+ },
+ {
+  "abap": "DIVIDE i BY struc-field.",
+  "expect": "match",
+  "type": "Divide"
+ },
+ {
+  "abap": "DIVIDE i BY ref->*.",
+  "expect": "match",
+  "type": "Divide"
+ },
+ {
+  "abap": "DIVIDE i BY i + 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "DIVIDE i BY lcl=>get( ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "DIVIDE i BY - 1.",
+  "expect": "unknown"
+ }
+]

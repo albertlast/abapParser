@@ -95,6 +95,36 @@
   "type": "If"
  },
  {
+  "abap": "IF NOT NOT foo = bar.",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF NOT NOT NOT foo = bar.",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF NOT NOT foo = bar OR moo = boo.",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF foo = bar AND NOT NOT foo IS NOT INITIAL.",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF NOT NOT ( foo = bar ).",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF NOT NOT NOT ( foo = bar AND moo = boo ).",
+  "expect": "match",
+  "type": "If"
+ },
+ {
   "abap": "IF lv_devclass NOT IN mt_devclass.",
   "expect": "match",
   "type": "If"
@@ -176,6 +206,11 @@
  },
  {
   "abap": "if foo = bar and line_exists( fcat[ fieldname = 'MOO' ] ).",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF !line_exists( table[ table_line = 'test' ] ).",
   "expect": "match",
   "type": "If"
  },
@@ -265,9 +300,91 @@
   "type": "If"
  },
  {
+  "abap": "IF line_exists( lt_tab[ key1 = lv_key key2 = 'ABC'] ).",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF line_exists( lt_tab[ key1 = lv_key key2 = 'ABC' ] ).",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF lt_tab[ key1 = 'ABC']-field = 'A'.",
+  "expect": "match",
+  "type": "If"
+ },
+ {
+  "abap": "IF lt_tab[ key1 = 'ABC' ]-field = 'A'.",
+  "expect": "match",
+  "type": "If"
+ },
+ {
   "abap": "IF r_e071k->* IS INITIAL.",
   "expect": "match",
   "type": "If",
   "release": "v756"
+ },
+ {
+  "abap": "IF contains( val = s sub = `a` ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF NOT contains( val = s sub = `a` ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF contains_any_of( val = s sub = `ab` ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF contains_any_not_of( val = s sub = `ab` ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF matches( val = s regex = `a` ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF foo = bar AND matches( val = s regex = `a` ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF line_exists( t[ 1 ] ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v740sp02"
+ },
+ {
+  "abap": "IF foo( ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF lo_obj->contains( val = s ).",
+  "expect": "match",
+  "type": "If",
+  "release": "v700"
+ },
+ {
+  "abap": "IF foo IS NOT NOT INITIAL.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "IF foo NOT NOT BETWEEN 1 AND 2.",
+  "expect": "unknown"
  }
 ]

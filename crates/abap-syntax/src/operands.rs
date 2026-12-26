@@ -563,7 +563,7 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
             &[("OVERLAY", Change), ("WITH", Read), ("USING", Read)],
         ),
         // the key of a RAP entity: FROM [TEMPORARY] the preliminary one
-        K::Convert if sc.p.word(1).as_deref() == Some("KEY") => sc.run(
+        K::ConvertKey => sc.run(
             Skip,
             &[
                 ("CONVERT KEY OF", Skip),
@@ -1755,6 +1755,19 @@ mod tests {
         assert_eq!(
             refs("CONVERT KEY OF (name) FROM TEMPORARY p TO k."),
             ["name:R", "p:R", "k:W"]
+        );
+        assert_eq!(refs("x = |{ a PAD = '0'}, { b }|."), ["a:R", "b:R", "x:W"]);
+        assert_eq!(
+            refs("COLLECT w INTO t REFERENCE INTO DATA(r)."),
+            ["w:R", "t:C", "r:W"]
+        );
+        assert_eq!(
+            refs("x = t[ index ]-a + t[ key + 1 ]-b."),
+            ["index:R", "t:R", "key:R", "t:R", "x:W"]
+        );
+        assert_eq!(
+            refs("x = t[ KEY k INDEX index ]-a."),
+            ["index:R", "t:R", "x:W"]
         );
         assert_eq!(refs("ADD a TO b."), ["a:R", "b:C"]);
         assert_eq!(

@@ -402,6 +402,64 @@ mod tests {
         assert!(check("READ TABLE itab INTO wa ELSE UNASSIGN INDEX 1.").is_some());
     }
 
+    /// Additions of internal table statements and others, by SAP's keyword
+    /// documentation (2026-12-26).
+    #[test]
+    fn additions_of_the_documentation() {
+        for ok in [
+            "APPEND LINES OF a FROM 1 TO 9 STEP 2 USING KEY k TO b.",
+            "INSERT LINES OF a STEP 2 USING KEY ('K') INTO TABLE b.",
+            "DELETE itab USING KEY k FROM 1 TO 5.",
+            "DELETE itab FROM 1 TO 9 STEP n WHERE a = 1.",
+            "t = VALUE #( ( LINES OF a FROM 1 TO 9 STEP 2 USING KEY k ) ).",
+            "t = VALUE #( FOR GROUPS OF w IN a GROUP BY w-a DESCENDING WITHOUT MEMBERS ( w ) ).",
+            "t = VALUE #( FOR GROUPS g OF w IN a WHERE ( a = 1 ) GROUP BY w-a ( g ) ).",
+            "COLLECT wa INTO itab ASSIGNING <fs>.",
+            "COLLECT wa INTO itab REFERENCE INTO DATA(r).",
+            "READ TABLE itab INTO wa INDEX 1 COMPARING a+0(2) TRANSPORTING b+1(1).",
+            "READ TABLE itab WHERE a = 1 INTO wa.",
+            "READ TABLE itab USING KEY k TRANSPORTING NO FIELDS WHERE a = 1.",
+            "MODIFY itab INDEX 1 USING KEY k FROM wa TRANSPORTING a REFERENCE INTO r.",
+            "MODIFY itab FROM wa USING KEY k TRANSPORTING a b WHERE c = 1.",
+            "r = REF #( itab[ 1 ] DEFAULT r2 ).",
+            "x = BIT-NOT BIT-NOT y.",
+            "IF NOT NOT a = b.",
+            "WHILE a < 5 VARY f FROM s-a NEXT s-b RANGE s.",
+            "ADD s-a FROM 1 TO 3 GIVING r RANGE s.",
+            "NODES n TYPE ztab.",
+            "CONVERT KEY OF zi_x FROM TEMPORARY pre TO DATA(k).",
+            "COMMIT ENTITIES BEGIN RESPONSE OF zi_x FAILED DATA(f) REPORTED DATA(r).",
+            "COMMIT ENTITIES RESPONSES FAILED DATA(f).",
+            "COMMIT ENTITIES END.",
+            "CLASS-METHODS calc FOR SCALAR FUNCTION /abc/func.",
+            "SELECT a FROM t ORDER BY a INTO TABLE @DATA(x) UP TO 10 ROWS OFFSET 5.",
+            "SELECT a FROM t ORDER BY b, connection INTO TABLE @DATA(x).",
+            "SELECT connection FROM t INTO TABLE @DATA(x).",
+            "s = |{ a PAD = '0'}, { `b`}|.",
+            "SUBMIT z WITH s IN gt AND RETURN.",
+        ] {
+            assert_eq!(check(ok), None, "{ok}");
+        }
+        for wrong in [
+            // the table range follows the table
+            "REPLACE ALL OCCURRENCES OF 'a' IN TABLE t WITH 'b' FROM 1 TO 2.",
+            "REPLACE ALL OCCURRENCES OF 'a' IN s FROM 1 TO 2 WITH 'b'.",
+            // WHERE takes no transport options but NO FIELDS
+            "READ TABLE itab INTO wa COMPARING a WHERE b = 1.",
+            "READ TABLE itab INTO wa TRANSPORTING a WHERE b = 1.",
+            "READ TABLE itab INTO wa BINARY SEARCH WHERE b = 1.",
+            // one result, and none for several lines
+            "MODIFY itab FROM wa ASSIGNING <fs> REFERENCE INTO r.",
+            "MODIFY itab FROM wa TRANSPORTING a WHERE b = 1 ASSIGNING <fs>.",
+            // a lookup table takes no DISCARDING DUPLICATES
+            "t = CORRESPONDING #( t FROM w USING a = b DISCARDING DUPLICATES ).",
+            // sel IN takes a table, no expression
+            "SUBMIT z WITH s IN VALUE #( ( sign = 'I' ) ) AND RETURN.",
+        ] {
+            assert!(check(wrong).is_some(), "{wrong}");
+        }
+    }
+
     /// Statements abaplint accepts and the syntax check of the SAP trial
     /// 2025 rejects, with names declared, next to the valid forms.
     #[test]

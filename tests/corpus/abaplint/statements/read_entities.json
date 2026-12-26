@@ -95,6 +95,36 @@
   "type": "ReadEntities"
  },
  {
+  "abap": "READ ENTITIES OPERATIONS op_tab.",
+  "expect": "match",
+  "type": "ReadEntities"
+ },
+ {
+  "abap": "READ ENTITIES PRIVILEGED OPERATIONS op_tab.",
+  "expect": "match",
+  "type": "ReadEntities"
+ },
+ {
+  "abap": "READ ENTITIES FORWARDING PRIVILEGED OPERATIONS op_tab.",
+  "expect": "match",
+  "type": "ReadEntities"
+ },
+ {
+  "abap": "READ ENTITIES FORWARDING OPERATIONS op_tab.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "READ ENTITIES FORWARDING PRIVILEGED OPERATIONS op_tab.",
+  "expect": "match",
+  "type": "ReadEntities",
+  "release": "v912"
+ },
+ {
+  "abap": "READ ENTITIES FORWARDING PRIVILEGED OPERATIONS op_tab.",
+  "expect": "unknown",
+  "release": "v796"
+ },
+ {
   "abap": "READ ENTITIES OF zi_foo IN LOCAL MODE\n    ENTITY ent\n    FIELDS ( field ) WITH CORRESPONDING #( keys )\n    RESULT DATA(res).",
   "expect": "match",
   "type": "ReadEntities",

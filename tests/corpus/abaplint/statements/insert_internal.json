@@ -115,6 +115,41 @@
   "type": "InsertInternal"
  },
  {
+  "abap": "INSERT LINES OF jtab FROM 2 STEP 2 INTO itab INDEX 1.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
+  "abap": "INSERT LINES OF jtab STEP 2 INTO TABLE itab.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
+  "abap": "INSERT LINES OF jtab FROM 1 TO 5 STEP 2 INTO TABLE itab.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
+  "abap": "INSERT LINES OF jtab USING KEY sec INTO TABLE itab.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
+  "abap": "INSERT LINES OF jtab STEP 2 USING KEY (name) INTO itab INDEX 1.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
+  "abap": "INSERT LINES OF jtab USING KEY sec FROM 1 TO 5 STEP 2 INTO TABLE itab.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
+  "abap": "INSERT LINES OF jtab TO 5 USING KEY (name) STEP 2 FROM 1 INTO TABLE itab.",
+  "expect": "match",
+  "type": "InsertInternal"
+ },
+ {
   "abap": "INSERT row REFERENCE INTO ref INTO table tab.",
   "expect": "unknown"
  },
@@ -147,6 +182,18 @@
   "minRelease": "v740sp02"
  },
  {
+  "abap": "INSERT wa INTO TABLE itab ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "InsertInternal",
+  "minRelease": "v757"
+ },
+ {
+  "abap": "INSERT 1 INTO itab INDEX 1 ASSIGNING <fs> ELSE UNASSIGN.",
+  "expect": "match",
+  "type": "InsertInternal",
+  "minRelease": "v757"
+ },
+ {
   "abap": "INSERT ls_node INTO TABLE mr_dest_tree->*.",
   "expect": "match",
   "type": "InsertInternal",
@@ -156,5 +203,10 @@
   "abap": "insert |field_more| into table ls_result-struc_data-field_more.",
   "expect": "unknown",
   "release": "v702"
+ },
+ {
+  "abap": "INSERT LINES OF jtab STEP 2 INTO TABLE itab.",
+  "expect": "unknown",
+  "release": "v756"
  }
 ]

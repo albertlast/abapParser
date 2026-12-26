@@ -1,6 +1,6 @@
 //! Statements of the statement grammars.
 //!
-//! Generated from the statement matchers of abaplint 2.120.105
+//! Generated from the statement matchers of abaplint 2.120.154
 //! (<https://github.com/abaplint/abaplint>, MIT, Copyright (c) 2015 Lars Hvam)
 //! by tools/gen-grammar.mjs, maintained by hand since.
 
@@ -74,6 +74,7 @@ pub(super) fn statement(kind: K) -> Option<Rule> {
         K::Continue => continue_(),
         K::Controls => controls(),
         K::Convert => convert(),
+        K::ConvertKey => convert_key(),
         K::ConvertText => convert_text(),
         K::CreateData => create_data(),
         K::CreateObject => create_object(),
@@ -333,11 +334,13 @@ pub(super) fn statement(kind: K) -> Option<Rule> {
 }
 
 fn add() -> Rule {
+    // SAP `abapadd`, `abapadd_sequences`
+    let range = || opt(seq!("RANGE", E::Source));
     not_in(
         Lang::KeyUser,
         seq!(
             "ADD",
-            E::Source,
+            E::SimpleSource3,
             alt_prio!(
                 seq!("TO", E::Target),
                 seq!(
@@ -345,11 +348,20 @@ fn add() -> Rule {
                     E::Source,
                     "UNTIL",
                     E::Source,
-                    opt(per!(
-                        seq!("GIVING", E::Source),
-                        seq!("ACCORDING TO", E::Source)
-                    )),
-                    opt(seq!("TO", E::Target))
+                    alt!(
+                        seq!("TO", E::Target),
+                        per!(seq!("GIVING", E::Target), seq!("ACCORDING TO", E::Source))
+                    ),
+                    range()
+                ),
+                seq!(
+                    "FROM",
+                    E::Source,
+                    "TO",
+                    E::Source,
+                    "GIVING",
+                    E::Target,
+                    range()
                 )
             )
         ),
@@ -378,16 +390,18 @@ fn append() -> Rule {
             )
         ),
         opt_prio(seq!("FROM", E::Source)),
-        opt(alt!(
-            seq!(seq!("TO", E::Source), seq!("TO", E::Target)),
+        opt(seq!(
+            opt(seq!("TO", E::Source)),
+            opt(ver("7.57", seq!("STEP", E::Source))),
+            opt(seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))),
             seq!("TO", E::Target)
         )),
+        opt_prio(seq!("SORTED BY", E::Field)),
         opt(alt_prio!(
             seq!("ASSIGNING", E::FSTarget),
             seq!("REFERENCE INTO", E::Target)
         )),
-        opt_prio("CASTING"),
-        opt_prio(seq!("SORTED BY", E::Field))
+        opt_prio("CASTING")
     )
 }
 
@@ -477,7 +491,14 @@ fn at() -> Rule {
                         E::SourceFieldSymbol
                     )
                 ),
-                re(r"^[%\w]+$")
+                alt_prio!(
+                    seq!(
+                        stop_before_any(&["LINE", "USER", "SELECTION"]),
+                        re(r"^[%\w]+$"),
+                        plus(seq!(Tok::Dash, re(r"^[%\w]+$")))
+                    ),
+                    re(r"^[%\w]+$")
+                )
             )
         ),
     )
@@ -528,7 +549,7 @@ fn authority_check() -> Rule {
         seq!(
             "AUTHORITY-CHECK OBJECT",
             E::Source,
-            opt(seq!("FOR USER", E::Source)),
+            opt(not_in(Lang::Cloud, seq!("FOR USER", E::Source))),
             plus(seq!(
                 "ID",
                 E::Source,
@@ -723,13 +744,18 @@ fn call_transaction() -> Rule {
                 "7.40 SP02",
                 seq!(alt_prio!("WITH", "WITHOUT"), "AUTHORITY-CHECK")
             )),
-            opt_prio(seq!("USING", E::Source)),
-            opt(per!(
-                seq!("UPDATE", E::Source),
+            opt_prio(alt_prio!(
                 "AND SKIP FIRST SCREEN",
-                seq!("OPTIONS FROM", E::Source),
-                seq!("MESSAGES INTO", E::Target),
-                seq!("MODE", E::Source)
+                seq!(
+                    "USING",
+                    E::Source,
+                    opt(per!(
+                        seq!("UPDATE", E::Source),
+                        seq!("OPTIONS FROM", E::Source),
+                        seq!("MESSAGES INTO", E::Target),
+                        seq!("MODE", E::Source)
+                    ))
+                )
             ))
         ),
     )
@@ -901,8 +927,14 @@ fn clear() -> Rule {
     seq!(
         "CLEAR",
         E::Target,
-        opt_prio(seq!("WITH", E::Source)),
-        opt_prio(alt_prio!("IN CHARACTER MODE", "IN BYTE MODE"))
+        opt_prio(alt!(
+            "WITH NULL",
+            seq!(
+                seq!("WITH", E::Source),
+                opt_prio(alt_prio!("IN CHARACTER MODE", "IN BYTE MODE"))
+            ),
+            alt_prio!("IN CHARACTER MODE", "IN BYTE MODE")
+        ))
     )
 }
 
@@ -919,7 +951,10 @@ fn collect() -> Rule {
         "COLLECT",
         E::Source,
         opt(seq!("INTO", E::Target)),
-        opt(seq!("ASSIGNING", E::FSTarget))
+        opt(alt!(
+            seq!("ASSIGNING", E::FSTarget, opt_prio("CASTING")),
+            seq!("REFERENCE INTO", E::Target)
+        ))
     )
 }
 
@@ -928,7 +963,10 @@ fn commit() -> Rule {
         Lang::KeyUser,
         seq!(
             "COMMIT",
-            alt!(seq!("WORK", opt("AND WAIT")), E::DatabaseConnection)
+            alt!(
+                seq!("WORK", opt("AND WAIT")),
+                not_in(Lang::Cloud, E::DatabaseConnection)
+            )
         ),
     )
 }
@@ -938,19 +976,33 @@ fn commit_entities() -> Rule {
         Lang::KeyUser,
         ver(
             "7.54",
-            seq!(
-                "COMMIT ENTITIES",
-                opt_prio("IN SIMULATION MODE"),
-                opt(seq!(
-                    "RESPONSES",
-                    seq!("FAILED", E::Target),
-                    seq!("REPORTED", E::Target)
-                )),
-                opt(seq!(
-                    "RESPONSE OF",
-                    E::NamespaceSimpleName,
-                    per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target))
-                ))
+            alt!(
+                seq!(
+                    "COMMIT ENTITIES",
+                    opt_prio("IN SIMULATION MODE"),
+                    opt(seq!(
+                        "RESPONSES",
+                        per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target))
+                    )),
+                    opt(seq!(
+                        "RESPONSE OF",
+                        E::NamespaceSimpleName,
+                        per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target))
+                    ))
+                ),
+                seq!(
+                    "COMMIT ENTITIES BEGIN",
+                    opt(seq!(
+                        "RESPONSES",
+                        per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target))
+                    )),
+                    opt(seq!(
+                        "RESPONSE OF",
+                        E::NamespaceSimpleName,
+                        per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target))
+                    ))
+                ),
+                "COMMIT ENTITIES END"
             ),
         ),
     )
@@ -997,7 +1049,13 @@ fn communication() -> Rule {
 fn compute() -> Rule {
     not_in(
         Lang::Cloud,
-        seq!("COMPUTE", opt("EXACT"), E::Target, "=", E::Source),
+        seq!(
+            "COMPUTE",
+            alt_prio!(
+                seq!("EXACT", E::Target, "=", E::Source),
+                seq!(E::Target, "=", star(seq!(E::Target, "=")), E::Source)
+            )
+        ),
     )
 }
 
@@ -1102,11 +1160,14 @@ fn convert() -> Rule {
                     seq!("DAYLIGHT SAVING TIME", E::Source),
                     seq!("INTO TIME STAMP", E::Target),
                     seq!("TIME ZONE", E::Source),
-                    seq!("INTO INVERTED-DATE", E::Target),
+                    not_in(Lang::Cloud, seq!("INTO INVERTED-DATE", E::Target)),
                     ver("7.54", seq!("INTO UTCLONG", E::Target))
                 )
             ),
-            seq!("INVERTED-DATE", E::Source, "INTO DATE", E::Target),
+            not_in(
+                Lang::Cloud,
+                seq!("INVERTED-DATE", E::Source, "INTO DATE", E::Target)
+            ),
             ver(
                 "7.54",
                 // SAP `abapconvert_utclong`: TIME tim [FRACTIONAL SECONDS fs]
@@ -1131,6 +1192,25 @@ fn convert() -> Rule {
                 )
             )
         )
+    )
+}
+
+fn convert_key() -> Rule {
+    not_in(
+        Lang::KeyUser,
+        ver(
+            "7.54",
+            seq!(
+                "CONVERT KEY OF",
+                alt_prio!(E::NamespaceSimpleName, E::Dynamic),
+                "FROM",
+                // SAP `abapconvert_key`
+                opt_prio("TEMPORARY"),
+                E::Source,
+                "TO",
+                E::Target
+            ),
+        ),
     )
 }
 
@@ -1422,10 +1502,12 @@ fn delete_internal() -> Rule {
                         seq!("INDEX", E::Source),
                         seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
                     ),
-                    seq!(
-                        opt_prio(seq!("FROM", E::Source)),
-                        opt_prio(seq!("TO", E::Source))
-                    ),
+                    opt(per!(
+                        seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic)),
+                        seq!("FROM", E::Source),
+                        seq!("TO", E::Source),
+                        ver("7.57", seq!("STEP", E::Source))
+                    )),
                     // SAP `abapdelete_itab_key`: `{ comp | (name) } = operand`
                     seq!(
                         "WITH TABLE KEY",
@@ -1567,22 +1649,28 @@ fn detail() -> Rule {
 }
 
 fn divide() -> Rule {
-    not_in(Lang::KeyUser, seq!("DIVIDE", E::Target, "BY", E::Source))
+    not_in(
+        Lang::KeyUser,
+        seq!("DIVIDE", E::Target, "BY", E::SimpleSource3),
+    )
 }
 
 fn do_() -> Rule {
     seq!(
         "DO",
         opt_prio(per!(
-            plus(seq!(
-                "VARYING",
-                E::Target,
-                "FROM",
-                E::Source,
-                "NEXT",
-                E::Source,
-                opt_prio(seq!("RANGE", E::Source))
-            )),
+            not_in(
+                Lang::Cloud,
+                plus(seq!(
+                    "VARYING",
+                    E::Target,
+                    "FROM",
+                    E::Source,
+                    "NEXT",
+                    E::Source,
+                    opt_prio(seq!("RANGE", E::Source))
+                ))
+            ),
             seq!(E::Source, "TIMES")
         ))
     )
@@ -1665,11 +1753,11 @@ fn end_exec() -> Rule {
 }
 
 fn end_form() -> Rule {
-    not_in(Lang::KeyUser, "ENDFORM")
+    not_in(Lang::Cloud, "ENDFORM")
 }
 
 fn end_function() -> Rule {
-    not_in(Lang::KeyUser, "ENDFUNCTION")
+    not_in(Lang::Cloud, "ENDFUNCTION")
 }
 
 fn end_if() -> Rule {
@@ -1787,20 +1875,26 @@ fn exec_sql() -> Rule {
 }
 
 fn exit() -> Rule {
-    seq!("EXIT", opt(alt!("FROM SQL", "FROM STEP-LOOP")))
+    seq!(
+        "EXIT",
+        opt(not_in(Lang::Cloud, alt!("FROM SQL", "FROM STEP-LOOP")))
+    )
 }
 
 fn export() -> Rule {
     seq!(
         "EXPORT",
         alt!(
-            plus(alt_prio!(
-                seq!(
-                    alt!(E::FieldSub, E::FieldSymbol),
-                    seq!(alt_prio!("FROM", "="), E::Source)
-                ),
-                alt!(E::FieldSub, E::FieldSymbol)
-            )),
+            seq!(
+                plus(alt_prio!(
+                    seq!(
+                        alt!(E::FieldSub, E::FieldSymbol),
+                        seq!(alt_prio!("FROM", "="), E::Source)
+                    ),
+                    alt!(E::FieldSub, E::FieldSymbol)
+                )),
+                opt(E::Constant)
+            ),
             E::Dynamic,
             E::Constant
         ),
@@ -1866,7 +1960,7 @@ fn export_dynpro() -> Rule {
 }
 
 fn extract() -> Rule {
-    not_in(Lang::Cloud, seq!("EXTRACT", opt(E::Field)))
+    not_in(Lang::Cloud, seq!("EXTRACT", opt(E::FieldGroupName)))
 }
 
 fn fetch_next_cursor() -> Rule {
@@ -1893,52 +1987,145 @@ fn field() -> Rule {
                     "MODULE",
                     E::FormName,
                     opt(alt!(
-                        "ON INPUT",
-                        "ON REQUEST",
-                        "ON CHAIN-REQUEST",
-                        "ON CHAIN-INPUT",
-                        "AT CURSOR-SELECTION"
+                        alt!(
+                            alt!(
+                                "ON INPUT",
+                                "ON REQUEST",
+                                "ON CHAIN-REQUEST",
+                                "ON CHAIN-INPUT"
+                            ),
+                            "AT CURSOR-SELECTION"
+                        ),
+                        seq!("WITH", alt_prio!(E::FieldChain, E::Constant))
                     ))
                 ),
                 seq!(
                     alt!(
-                        "ON INPUT",
-                        "ON REQUEST",
-                        "ON CHAIN-REQUEST",
-                        "ON CHAIN-INPUT",
+                        alt!(
+                            "ON INPUT",
+                            "ON REQUEST",
+                            "ON CHAIN-REQUEST",
+                            "ON CHAIN-INPUT"
+                        ),
                         "AT CURSOR-SELECTION"
                     ),
                     "MODULE",
                     E::FormName
                 ),
-                seq!(
-                    "VALUES",
-                    Tok::WParenLeft,
-                    "BETWEEN",
-                    E::Constant,
-                    "AND",
-                    E::Constant,
-                    Tok::ParenRightW
-                ),
-                seq!("WITH", alt_prio!(E::FieldChain, E::Constant)),
-                seq!(
-                    "SELECT * FROM",
-                    E::FieldChain,
-                    "WHERE",
+                alt_prio!(
                     seq!(
-                        seq!(E::FieldChain, "=", E::FieldChain),
-                        star_prio(seq!("AND", seq!(E::FieldChain, "=", E::FieldChain)))
+                        alt_prio!(
+                            seq!(
+                                "VALUES",
+                                Tok::WParenLeft,
+                                seq!(
+                                    opt("NOT"),
+                                    alt_prio!(
+                                        seq!("BETWEEN", E::Constant, "AND", E::Constant),
+                                        E::Constant
+                                    )
+                                ),
+                                star_prio(seq!(
+                                    ",",
+                                    seq!(
+                                        opt("NOT"),
+                                        alt_prio!(
+                                            seq!("BETWEEN", E::Constant, "AND", E::Constant),
+                                            E::Constant
+                                        )
+                                    )
+                                )),
+                                Tok::ParenRightW
+                            ),
+                            seq!(
+                                "SELECT * FROM",
+                                E::FieldChain,
+                                "WHERE",
+                                seq!(
+                                    seq!(E::FieldChain, "=", E::FieldChain),
+                                    star_prio(seq!("AND", seq!(E::FieldChain, "=", E::FieldChain)))
+                                ),
+                                opt(seq!("INTO", E::FieldChain)),
+                                opt(seq!(
+                                    "WHENEVER",
+                                    opt("NOT"),
+                                    "FOUND SEND",
+                                    alt!("ERRORMESSAGE", "WARNING"),
+                                    opt(seq!(
+                                        E::Integer,
+                                        opt(seq!("WITH", plus_prio(E::FieldChain)))
+                                    ))
+                                ))
+                            )
+                        ),
+                        opt(alt!(
+                            "ON INPUT",
+                            "ON REQUEST",
+                            "ON CHAIN-REQUEST",
+                            "ON CHAIN-INPUT"
+                        ))
                     ),
-                    opt(seq!("INTO", E::FieldChain)),
-                    opt("WHENEVER NOT FOUND SEND ERRORMESSAGE")
-                )
+                    seq!(
+                        alt!(
+                            "ON INPUT",
+                            "ON REQUEST",
+                            "ON CHAIN-REQUEST",
+                            "ON CHAIN-INPUT"
+                        ),
+                        alt_prio!(
+                            seq!(
+                                "VALUES",
+                                Tok::WParenLeft,
+                                seq!(
+                                    opt("NOT"),
+                                    alt_prio!(
+                                        seq!("BETWEEN", E::Constant, "AND", E::Constant),
+                                        E::Constant
+                                    )
+                                ),
+                                star_prio(seq!(
+                                    ",",
+                                    seq!(
+                                        opt("NOT"),
+                                        alt_prio!(
+                                            seq!("BETWEEN", E::Constant, "AND", E::Constant),
+                                            E::Constant
+                                        )
+                                    )
+                                )),
+                                Tok::ParenRightW
+                            ),
+                            seq!(
+                                "SELECT * FROM",
+                                E::FieldChain,
+                                "WHERE",
+                                seq!(
+                                    seq!(E::FieldChain, "=", E::FieldChain),
+                                    star_prio(seq!("AND", seq!(E::FieldChain, "=", E::FieldChain)))
+                                ),
+                                opt(seq!("INTO", E::FieldChain)),
+                                opt(seq!(
+                                    "WHENEVER",
+                                    opt("NOT"),
+                                    "FOUND SEND",
+                                    alt!("ERRORMESSAGE", "WARNING"),
+                                    opt(seq!(
+                                        E::Integer,
+                                        opt(seq!("WITH", plus_prio(E::FieldChain)))
+                                    ))
+                                ))
+                            )
+                        )
+                    )
+                ),
+                seq!("WITH", alt_prio!(E::FieldChain, E::Constant))
             ))
         ),
     )
 }
 
 fn field_group() -> Rule {
-    not_in(Lang::Cloud, seq!("FIELD-GROUPS", plus(E::Field)))
+    not_in(Lang::Cloud, seq!("FIELD-GROUPS", plus(E::FieldGroupName)))
 }
 
 fn fields() -> Rule {
@@ -1979,8 +2166,8 @@ fn find() -> Rule {
             "IN BYTE MODE",
             "IN CHARACTER MODE",
             seq!("OF", E::Source),
-            seq!("FROM", E::Source),
-            seq!("TO", E::Source),
+            seq!("FROM", E::Source, opt_prio(seq!("OFFSET", E::Source))),
+            seq!("TO", E::Source, opt_prio(seq!("OFFSET", E::Source))),
             seq!("MATCH OFFSET", E::Target),
             seq!("MATCH LINE", E::Target),
             seq!("MATCH COUNT", E::Target),
@@ -2035,14 +2222,17 @@ fn format() -> Rule {
 }
 
 fn form_definition() -> Rule {
-    seq!(
-        "FORM",
-        E::FormName,
-        "DEFINITION",
-        opt(E::FormTables),
-        opt(E::FormUsing),
-        opt(E::FormChanging),
-        opt(E::FormRaising)
+    not_in(
+        Lang::Cloud,
+        seq!(
+            "FORM",
+            E::FormName,
+            "DEFINITION",
+            opt(E::FormTables),
+            opt(E::FormUsing),
+            opt(E::FormChanging),
+            opt(E::FormRaising)
+        ),
     )
 }
 
@@ -2198,12 +2388,21 @@ fn get() -> Rule {
 fn get_badi() -> Rule {
     not_in(
         Lang::Cloud,
-        seq!(
-            "GET BADI",
-            E::Target,
-            opt(seq!("TYPE", E::Dynamic)),
-            opt(seq!("FILTERS", E::ParameterListS)),
-            opt(seq!("CONTEXT", E::Source))
+        alt_prio!(
+            seq!(
+                seq!("GET BADI", E::Target),
+                seq!("TYPE", E::Dynamic),
+                opt(alt_prio!(
+                    seq!("FILTERS", E::ParameterListS),
+                    seq!("FILTER-TABLE", E::Source)
+                )),
+                opt(seq!("CONTEXT", E::Source))
+            ),
+            seq!(
+                seq!("GET BADI", E::Target),
+                opt(seq!("FILTERS", E::ParameterListS)),
+                opt(seq!("CONTEXT", E::Source))
+            )
         ),
     )
 }
@@ -2235,7 +2434,7 @@ fn get_dataset() -> Rule {
         Lang::Cloud,
         seq!(
             "GET DATASET",
-            E::Target,
+            E::Source,
             opt(per!(
                 seq!("POSITION", E::Target),
                 seq!("ATTRIBUTES", E::Target)
@@ -2350,9 +2549,9 @@ fn get_run_time() -> Rule {
 fn get_time() -> Rule {
     not_in(
         Lang::KeyUser,
-        seq!(
-            "GET TIME",
-            opt(seq!(alt!("STAMP FIELD", "FIELD"), E::Target))
+        alt!(
+            seq!("GET TIME STAMP FIELD", E::Target),
+            not_in(Lang::Cloud, seq!("GET TIME", opt(seq!("FIELD", E::Target))))
         ),
     )
 }
@@ -2374,9 +2573,19 @@ fn import() -> Rule {
                 "=",
                 E::Target
             )),
-            plus(seq!(E::ComponentChainSimple, alt!("TO", "INTO"), E::Target)),
+            plus(alt_prio!(
+                seq!(E::ComponentChainSimple, alt!("TO", "INTO"), E::Target),
+                E::Target
+            )),
             E::Dynamic,
-            plus(E::Target)
+            plus(alt!(
+                seq!(
+                    alt!(E::ComponentChainSimple, E::FieldSymbol),
+                    "=",
+                    E::Target
+                ),
+                E::Target
+            ))
         ),
         "FROM",
         alt!(
@@ -2555,10 +2764,12 @@ fn insert_internal() -> Rule {
                     seq!(
                         "LINES OF",
                         alt_prio!(E::Source, E::Dynamic),
-                        // SAP `abapinsert_itab_lines`: [USING KEY keyname]
+                        // SAP `abapinsert_itab_linespec`: [FROM idx1] [TO idx2] [STEP n]
+                        // [USING KEY keyname]
                         opt(per!(
                             seq!("FROM", E::Source),
                             seq!("TO", E::Source),
+                            ver("7.57", seq!("STEP", E::Source)),
                             seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic))
                         ))
                     ),
@@ -2570,7 +2781,7 @@ fn insert_internal() -> Rule {
                         E::Target,
                         opt(alt!(
                             seq!("REFERENCE INTO", E::Target),
-                            seq!("ASSIGNING", E::FSTarget)
+                            seq!("ASSIGNING", E::FSTarget, opt(ver("7.57", "ELSE UNASSIGN")))
                         ))
                     ),
                     seq!(
@@ -2579,7 +2790,7 @@ fn insert_internal() -> Rule {
                             seq!("INDEX", E::Source),
                             alt!(
                                 seq!("REFERENCE INTO", E::Target),
-                                seq!("ASSIGNING", E::FSTarget)
+                                seq!("ASSIGNING", E::FSTarget, opt(ver("7.57", "ELSE UNASSIGN")))
                             )
                         ))
                     ),
@@ -2587,7 +2798,7 @@ fn insert_internal() -> Rule {
                         seq!("INDEX", E::Source),
                         alt!(
                             seq!("REFERENCE INTO", E::Target),
-                            seq!("ASSIGNING", E::FSTarget)
+                            seq!("ASSIGNING", E::FSTarget, opt(ver("7.57", "ELSE UNASSIGN")))
                         )
                     )
                 )
@@ -2752,7 +2963,7 @@ fn loop_at_screen() -> Rule {
 }
 
 fn loop_extract() -> Rule {
-    not_in(Lang::KeyUser, "LOOP")
+    not_in(Lang::Cloud, "LOOP")
 }
 
 fn merge_database() -> Rule {
@@ -2959,7 +3170,7 @@ fn message() -> Rule {
                     )),
                     opt(seq!(
                         "WITH",
-                        E::MessageSourceSource,
+                        alt_prio!(E::MessageSourceSource, E::Dynamic),
                         opt(alt!(
                             alt_prio!(
                                 per!(
@@ -2967,35 +3178,35 @@ fn message() -> Rule {
                                     seq!("INTO", E::Target),
                                     not_in(Lang::KeyUser, seq!("RAISING", E::ExceptionName))
                                 ),
-                                E::MessageSourceSource
+                                alt_prio!(E::MessageSourceSource, E::Dynamic)
                             ),
                             seq!(
-                                E::MessageSourceSource,
+                                alt_prio!(E::MessageSourceSource, E::Dynamic),
                                 alt_prio!(
                                     per!(
                                         seq!("DISPLAY LIKE", E::Source),
                                         seq!("INTO", E::Target),
                                         not_in(Lang::KeyUser, seq!("RAISING", E::ExceptionName))
                                     ),
-                                    E::MessageSourceSource
+                                    alt_prio!(E::MessageSourceSource, E::Dynamic)
                                 )
                             ),
                             seq!(
-                                E::MessageSourceSource,
-                                E::MessageSourceSource,
+                                alt_prio!(E::MessageSourceSource, E::Dynamic),
+                                alt_prio!(E::MessageSourceSource, E::Dynamic),
                                 alt_prio!(
                                     per!(
                                         seq!("DISPLAY LIKE", E::Source),
                                         seq!("INTO", E::Target),
                                         not_in(Lang::KeyUser, seq!("RAISING", E::ExceptionName))
                                     ),
-                                    E::MessageSourceSource
+                                    alt_prio!(E::MessageSourceSource, E::Dynamic)
                                 )
                             ),
                             seq!(
-                                E::MessageSourceSource,
-                                E::MessageSourceSource,
-                                E::MessageSourceSource,
+                                alt_prio!(E::MessageSourceSource, E::Dynamic),
+                                alt_prio!(E::MessageSourceSource, E::Dynamic),
+                                alt_prio!(E::MessageSourceSource, E::Dynamic),
                                 per!(
                                     seq!("DISPLAY LIKE", E::Source),
                                     seq!("INTO", E::Target),
@@ -3122,6 +3333,7 @@ fn method_def() -> Rule {
                         alt_prio!(
                             "DDL OBJECT OPTIONS CDS SESSION CLIENT REQUIRED",
                             seq!("TABLE FUNCTION", E::NamespaceSimpleName),
+                            ver("7.58", seq!("SCALAR FUNCTION", E::NamespaceSimpleName)),
                             seq!(
                                 "VALIDATE ON SAVE IMPORTING",
                                 E::MethodParamName,
@@ -3447,7 +3659,13 @@ fn modify_entities() -> Rule {
                                     E::NamespaceSimpleName
                                 ))
                             ),
-                            seq!("EXECUTE", E::NamespaceSimpleName, "FROM", E::Source),
+                            seq!(
+                                "EXECUTE",
+                                E::NamespaceSimpleName,
+                                "FROM",
+                                E::Source,
+                                opt(seq!("REQUEST", E::Source))
+                            ),
                             seq!("EXECUTE", E::NamespaceSimpleName, eml_field_spec()),
                             seq!(
                                 "CREATE",
@@ -3480,7 +3698,13 @@ fn modify_entities() -> Rule {
                     opt("IN LOCAL MODE"),
                     alt!(E::NamespaceSimpleName, E::EntityAssociation),
                     alt!(
-                        seq!("EXECUTE", E::NamespaceSimpleName, "FROM", E::Source),
+                        seq!(
+                            "EXECUTE",
+                            E::NamespaceSimpleName,
+                            "FROM",
+                            E::Source,
+                            opt(seq!("REQUEST", E::Source))
+                        ),
                         seq!(
                             "CREATE",
                             opt(seq!("BY", E::EMLEntityPath)),
@@ -3572,6 +3796,7 @@ fn modify_entities() -> Rule {
 /// `abapmodify_itab_result`; a key name may be dynamic (`abenkeyname`). The
 /// additions may come in any order, like in abaplint.
 fn modify_internal() -> Rule {
+    let from = || seq!("FROM", E::Source);
     let key = || seq!("USING KEY", alt_prio!(E::SimpleName, E::Dynamic));
     let transporting = || {
         seq!(
@@ -3579,37 +3804,45 @@ fn modify_internal() -> Rule {
             plus(alt!(E::ComponentChainSimple, E::Dynamic))
         )
     };
-    let index = || per!(seq!("INDEX", E::Source), transporting(), key());
     let result = || {
-        per!(
-            seq!("WHERE", alt_prio!(E::Dynamic, E::ComponentCond)),
+        alt!(
             seq!(
                 "ASSIGNING",
                 E::FSTarget,
                 opt_prio("CASTING"),
                 opt_prio(ver("7.57", "ELSE UNASSIGN"))
             ),
-            seq!("REFERENCE INTO", E::Target),
-            key()
+            seq!("REFERENCE INTO", E::Target)
         )
     };
-    alt!(
-        seq!(
-            "MODIFY",
-            opt("TABLE"),
-            alt!(E::Target, E::Dynamic),
-            opt(alt!(
-                index(),
-                seq!(seq!("FROM", E::Source), opt(index())),
-                seq!(index(), seq!("FROM", E::Source), opt(index()))
-            )),
-            opt(result())
-        ),
-        seq!(
-            "MODIFY TABLE",
-            alt!(E::Target, E::Dynamic),
-            per!(seq!("FROM", E::Source), key(), transporting()),
-            opt(result())
+    seq!(
+        "MODIFY",
+        alt!(
+            seq!(
+                "TABLE",
+                alt!(E::Target, E::Dynamic),
+                per!(from(), key(), transporting(), result())
+            ),
+            seq!(
+                opt("TABLE"),
+                alt!(E::Target, E::Dynamic),
+                opt(alt!(
+                    per!(
+                        seq!("INDEX", E::Source),
+                        from(),
+                        key(),
+                        transporting(),
+                        result()
+                    ),
+                    // SAP `abapmodify_itab_multiple`: no result with WHERE
+                    per!(
+                        from(),
+                        key(),
+                        transporting(),
+                        seq!("WHERE", alt_prio!(E::Dynamic, E::ComponentCond))
+                    )
+                ))
+            )
         )
     )
 }
@@ -3725,7 +3958,10 @@ fn move_corresponding() -> Rule {
 }
 
 fn multiply() -> Rule {
-    not_in(Lang::KeyUser, seq!("MULTIPLY", E::Target, "BY", E::Source))
+    not_in(
+        Lang::KeyUser,
+        seq!("MULTIPLY", E::Target, "BY", E::SimpleSource3),
+    )
 }
 
 fn new_line() -> Rule {
@@ -3770,7 +4006,10 @@ fn new_page() -> Rule {
 }
 
 fn nodes() -> Rule {
-    not_in(Lang::Cloud, seq!("NODES", E::Field))
+    not_in(
+        Lang::Cloud,
+        seq!("NODES", E::Field, opt_prio(seq!("TYPE", E::TypeName))),
+    )
 }
 
 fn on_change() -> Rule {
@@ -3804,7 +4043,17 @@ fn open_dataset() -> Rule {
             opt(per!(
                 seq!("FOR", alt_prio!("OUTPUT", "INPUT", "UPDATE", "APPENDING")),
                 seq!("TYPE", E::Source),
-                seq!("IN", opt("LEGACY"), alt_prio!("BINARY MODE", "TEXT MODE")),
+                seq!(
+                    "IN",
+                    alt_prio!(
+                        seq!(
+                            "LEGACY",
+                            alt_prio!("BINARY MODE", "TEXT MODE"),
+                            opt(alt_prio!("BIG ENDIAN", "LITTLE ENDIAN"))
+                        ),
+                        alt_prio!("BINARY MODE", "TEXT MODE")
+                    )
+                ),
                 "WITH BYTE-ORDER MARK",
                 seq!("REPLACEMENT CHARACTER", E::Source),
                 seq!("FILTER", E::Source),
@@ -3852,9 +4101,9 @@ fn parameter() -> Rule {
                 seq!("DEFAULT", alt_prio!(E::Constant, E::FieldChain)),
                 "OBLIGATORY",
                 seq!("MATCHCODE OBJECT", E::Field),
-                seq!("USER-COMMAND", re(r"^[\w\?\/]+$")),
-                seq!("LENGTH", E::Constant),
-                seq!("DECIMALS", E::Source),
+                seq!("USER-COMMAND", E::UserCommand),
+                seq!("LENGTH", alt_prio!(E::Constant, E::SimpleFieldChain)),
+                seq!("DECIMALS", E::SimpleSource3),
                 seq!("RADIOBUTTON GROUP", E::RadioGroupName),
                 seq!("MEMORY ID", E::SimpleSource1),
                 seq!("MODIF ID", E::Modif),
@@ -3901,9 +4150,12 @@ fn perform() -> Rule {
                     opt(E::PerformUsing),
                     opt(E::PerformChanging),
                     opt("IF FOUND"),
-                    opt(alt!(
-                        seq!("ON COMMIT", opt(seq!("LEVEL", E::Source))),
-                        "ON ROLLBACK"
+                    opt(not_in(
+                        Lang::Cloud,
+                        alt!(
+                            seq!("ON COMMIT", opt(seq!("LEVEL", E::Source))),
+                            "ON ROLLBACK"
+                        )
                     ))
                 )
             )
@@ -4121,7 +4373,10 @@ fn read_entities() -> Rule {
                 seq!(
                     "ENTITIES OF",
                     E::NamespaceSimpleName,
-                    opt("IN LOCAL MODE"),
+                    opt_prio(alt_prio!(
+                        "IN LOCAL MODE",
+                        seq!(opt(ver("8.16", "FORWARDING")), "PRIVILEGED")
+                    )),
                     plus(seq!(
                         "ENTITY",
                         E::NamespaceSimpleName,
@@ -4147,8 +4402,21 @@ fn read_entities() -> Rule {
                     opt_prio(per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target)))
                 ),
                 seq!(
+                    "ENTITIES",
+                    opt_prio(alt_prio!(
+                        "IN LOCAL MODE",
+                        seq!(opt(ver("8.16", "FORWARDING")), "PRIVILEGED")
+                    )),
+                    "OPERATIONS",
+                    E::Source,
+                    opt_prio(per!(seq!("FAILED", E::Target), seq!("REPORTED", E::Target)))
+                ),
+                seq!(
                     "ENTITY",
-                    opt("IN LOCAL MODE"),
+                    opt_prio(alt_prio!(
+                        "IN LOCAL MODE",
+                        seq!(opt(ver("8.16", "FORWARDING")), "PRIVILEGED")
+                    )),
                     alt!(E::NamespaceSimpleName, E::EntityAssociation),
                     plus(seq!(
                         alt!(
@@ -4227,16 +4495,17 @@ fn read_report() -> Rule {
 /// check of the SAP trial 2025 has it.
 fn read_table_output() -> Vec<Rule> {
     vec![
-        alt!(
-            seq!(
-                "ASSIGNING",
-                E::FSTarget,
-                opt_prio("CASTING"),
-                ver("7.57", "ELSE UNASSIGN")
-            ),
-            E::ReadTableTarget
+        read_table_target(),
+        seq!(
+            "COMPARING",
+            alt!(
+                plus(alt!(
+                    seq!("TRANSPORTING", fail_star()),
+                    seq!(E::FieldSub, opt(E::FieldOffset), opt(E::FieldLength))
+                )),
+                plus(E::Dynamic)
+            )
         ),
-        seq!("COMPARING", alt!(plus(E::FieldSub), plus(E::Dynamic))),
         "CASTING".into(),
         seq!(
             "TRANSPORTING",
@@ -4244,6 +4513,18 @@ fn read_table_output() -> Vec<Rule> {
         ),
         "BINARY SEARCH".into(),
     ]
+}
+
+fn read_table_target() -> Rule {
+    alt!(
+        seq!(
+            "ASSIGNING",
+            E::FSTarget,
+            opt_prio("CASTING"),
+            ver("7.57", "ELSE UNASSIGN")
+        ),
+        E::ReadTableTarget
+    )
 }
 
 /// SAP: `abapread_table`, with `WHERE log_exp | (cond_syntax)` of
@@ -4258,11 +4539,7 @@ fn read_table() -> Rule {
         alt!(E::SimpleSource2, ver("7.40 SP02", E::Source)),
         opt(alt!(
             with(vec![
-                alt!(
-                    seq!("INDEX", E::Source),
-                    seq!("FROM", E::Source),
-                    ver("8.16", seq!("WHERE", alt_prio!(E::Dynamic, E::Cond)))
-                ),
+                alt!(seq!("INDEX", E::Source), seq!("FROM", E::Source)),
                 seq!(
                     "USING KEY",
                     alt!(E::Field, not_in(Lang::KeyUser, E::Dynamic))
@@ -4280,7 +4557,20 @@ fn read_table() -> Rule {
                     seq!(opt_prio("="), E::Source)
                 )
             )]),
-            Rule::Per(read_table_output())
+            Rule::Per(read_table_output()),
+            // SAP `abapread_table_where`: neither COMPARING nor TRANSPORTING
+            // of components; the cheat sheets have the target after it too
+            ver(
+                "8.16",
+                per!(
+                    seq!("WHERE", alt_prio!(E::Dynamic, E::Cond)),
+                    seq!(
+                        "USING KEY",
+                        alt!(E::Field, not_in(Lang::KeyUser, E::Dynamic))
+                    ),
+                    alt!(read_table_target(), "TRANSPORTING NO FIELDS")
+                )
+            )
         ))
     )
 }
@@ -4355,9 +4645,22 @@ fn replace() -> Rule {
                 seq!(opt("OF"), E::FindType, E::Source)
             )
         ),
-        opt(seq!("IN", opt("TABLE"), E::Target)),
-        // SAP `abapreplace_itab`, `abapreplace_options`: the table range,
-        // VERBATIM and RESULTS too
+        // SAP `abapreplace_itab`: the table range right after the table
+        opt(seq!(
+            "IN",
+            alt!(
+                seq!(
+                    "TABLE",
+                    E::Target,
+                    opt(per!(
+                        seq!("FROM", E::Source, opt(seq!("OFFSET", E::Source))),
+                        seq!("TO", E::Source, opt(seq!("OFFSET", E::Source)))
+                    ))
+                ),
+                E::Target
+            )
+        )),
+        // SAP `abapreplace_options`: VERBATIM and RESULTS too
         opt(per!(
             seq!("WITH", E::Source),
             seq!("INTO", E::Target),
@@ -4369,9 +4672,7 @@ fn replace() -> Rule {
             seq!("REPLACEMENT LINE", E::Target),
             seq!("LENGTH", E::Source),
             seq!("RESULTS", E::Target),
-            "VERBATIM",
-            seq!("FROM", E::Source, opt_prio(seq!("OFFSET", E::Source))),
-            seq!("TO", E::Source, opt_prio(seq!("OFFSET", E::Source)))
+            "VERBATIM"
         ))
     )
 }
@@ -4420,7 +4721,10 @@ fn return_() -> Rule {
 fn rollback() -> Rule {
     not_in(
         Lang::KeyUser,
-        seq!("ROLLBACK", alt_prio!("WORK", E::DatabaseConnection)),
+        seq!(
+            "ROLLBACK",
+            alt_prio!("WORK", not_in(Lang::Cloud, E::DatabaseConnection))
+        ),
     )
 }
 
@@ -4530,7 +4834,10 @@ fn selection_screen() -> Rule {
                 seq!(
                     "COMMENT",
                     seq!(
-                        opt(re(r"^\/?[\d\w]+$")),
+                        opt(alt_prio!(
+                            seq!(Tok::WPlus, re(r"^\d+$")),
+                            re(r"^\/?[\d\w]+$")
+                        )),
                         alt_prio!(Tok::ParenLeft, Tok::WParenLeft),
                         E::Integer,
                         alt_prio!(Tok::ParenRightW, Tok::ParenRight)
@@ -4552,8 +4859,62 @@ fn selection_screen() -> Rule {
                     ),
                     opt(seq!("FOR TABLE", E::Field))
                 ),
-                seq!("INCLUDE BLOCKS", E::BlockName),
-                seq!("INCLUDE SELECT-OPTIONS", E::Field),
+                seq!(
+                    "INCLUDE",
+                    alt_prio!(
+                        seq!(
+                            "PARAMETERS",
+                            E::Field,
+                            opt(per!(
+                                "OBLIGATORY",
+                                seq!("MODIF ID", E::Modif),
+                                seq!("ID", re(r"^\w+$"))
+                            ))
+                        ),
+                        seq!(
+                            "SELECT-OPTIONS",
+                            E::Field,
+                            opt(per!(
+                                "OBLIGATORY",
+                                "NO INTERVALS",
+                                "NO-EXTENSION",
+                                seq!("MODIF ID", E::Modif),
+                                seq!("ID", re(r"^\w+$"))
+                            ))
+                        ),
+                        seq!(
+                            "COMMENT",
+                            seq!(
+                                opt(re(r"^\/?[\d\w]+$")),
+                                alt_prio!(Tok::ParenLeft, Tok::WParenLeft),
+                                E::Integer,
+                                alt_prio!(Tok::ParenRightW, Tok::ParenRight)
+                            ),
+                            alt_prio!(E::TextElement, E::Field),
+                            opt(per!(
+                                seq!("FOR FIELD", E::FieldSub),
+                                seq!("MODIF ID", E::Modif),
+                                seq!("ID", re(r"^\w+$"))
+                            ))
+                        ),
+                        seq!(
+                            "PUSHBUTTON",
+                            seq!(
+                                opt(re(r"^\/?[\d\w]+$")),
+                                alt_prio!(Tok::ParenLeft, Tok::WParenLeft),
+                                E::Integer,
+                                alt_prio!(Tok::ParenRightW, Tok::ParenRight)
+                            ),
+                            alt_prio!(E::TextElement, E::Field),
+                            opt(per!(
+                                seq!("USER-COMMAND", E::UserCommand),
+                                seq!("MODIF ID", E::Modif),
+                                seq!("ID", re(r"^\w+$"))
+                            ))
+                        ),
+                        seq!("BLOCKS", E::BlockName, opt_prio(seq!("ID", re(r"^\w+$"))))
+                    )
+                ),
                 seq!(
                     "PUSHBUTTON",
                     seq!(
@@ -4563,7 +4924,7 @@ fn selection_screen() -> Rule {
                         alt_prio!(Tok::ParenRightW, Tok::ParenRight)
                     ),
                     alt_prio!(E::TextElement, E::InlineField),
-                    seq!("USER-COMMAND", alt!(E::Field, E::Constant)),
+                    seq!("USER-COMMAND", E::UserCommand),
                     opt(seq!("MODIF ID", E::Modif)),
                     opt(seq!("VISIBLE LENGTH", re(r"^\d+$")))
                 ),
@@ -4573,7 +4934,7 @@ fn selection_screen() -> Rule {
                     E::Integer,
                     Tok::ParenRightW,
                     alt_prio!(E::TextElement, E::InlineField),
-                    seq!("USER-COMMAND", alt!(E::Field, E::Constant)),
+                    seq!("USER-COMMAND", E::UserCommand),
                     opt(seq!(
                         "DEFAULT",
                         opt(seq!("PROGRAM", E::Field)),
@@ -4610,7 +4971,6 @@ fn selection_screen() -> Rule {
                 seq!("END OF BLOCK", E::BlockName),
                 "BEGIN OF LINE",
                 "END OF LINE",
-                seq!("INCLUDE PARAMETERS", E::Field),
                 seq!(
                     "BEGIN OF SCREEN",
                     E::Integer,
@@ -4712,8 +5072,10 @@ fn set_dataset() -> Rule {
         seq!(
             "SET DATASET",
             E::Source,
-            "POSITION",
-            alt!(E::Source, "END OF FILE")
+            per!(
+                seq!("POSITION", alt!(E::Source, "END OF FILE")),
+                seq!("ATTRIBUTES", E::SimpleSource3)
+            )
         ),
     )
 }
@@ -5021,11 +5383,11 @@ fn submit() -> Rule {
                     alt!(
                         seq!(
                             alt!("=", "EQ", "IN", "NE", "CP", "GE", "LE", "INCL", "GT", "LT"),
-                            E::Source
+                            E::SimpleSource4
                         ),
-                        seq!("BETWEEN", E::Source, "AND", E::Source)
+                        seq!("BETWEEN", E::SimpleSource4, "AND", E::SimpleSource4)
                     ),
-                    opt_prio(seq!("SIGN", E::Source))
+                    opt_prio(seq!("SIGN", E::SimpleSource4))
                 )),
                 seq!("WITH SELECTION-TABLE", E::Source),
                 plus_prio(seq!(
@@ -5034,11 +5396,11 @@ fn submit() -> Rule {
                     alt!(
                         seq!(
                             alt!("=", "EQ", "IN", "NE", "CP", "GE", "LE", "INCL", "GT", "LT"),
-                            E::Source
+                            E::SimpleSource4
                         ),
-                        seq!("BETWEEN", E::Source, "AND", E::Source)
+                        seq!("BETWEEN", E::SimpleSource4, "AND", E::SimpleSource4)
                     ),
-                    opt_prio(seq!("SIGN", E::Source))
+                    opt_prio(seq!("SIGN", E::SimpleSource4))
                 )),
                 plus_prio(seq!(
                     "WITH",
@@ -5046,11 +5408,11 @@ fn submit() -> Rule {
                     alt!(
                         seq!(
                             alt!("=", "EQ", "IN", "NE", "CP", "GE", "LE", "INCL", "GT", "LT"),
-                            E::Source
+                            E::SimpleSource4
                         ),
-                        seq!("BETWEEN", E::Source, "AND", E::Source)
+                        seq!("BETWEEN", E::SimpleSource4, "AND", E::SimpleSource4)
                     ),
-                    opt_prio(seq!("SIGN", E::Source))
+                    opt_prio(seq!("SIGN", E::SimpleSource4))
                 )),
                 seq!("SPOOL PARAMETERS", E::Source),
                 seq!("LINE-SIZE", E::Source),
@@ -5092,7 +5454,7 @@ fn submit() -> Rule {
 fn subtract() -> Rule {
     not_in(
         Lang::KeyUser,
-        seq!("SUBTRACT", E::Source, "FROM", E::Target),
+        seq!("SUBTRACT", E::SimpleSource3, "FROM", E::Target),
     )
 }
 
@@ -5237,7 +5599,11 @@ fn translate() -> Rule {
 fn truncate_dataset() -> Rule {
     not_in(
         Lang::Cloud,
-        seq!("TRUNCATE DATASET", E::Source, "AT CURRENT POSITION"),
+        seq!(
+            "TRUNCATE DATASET",
+            E::Source,
+            alt_prio!("AT CURRENT POSITION", seq!("AT POSITION", E::SimpleSource3))
+        ),
     )
 }
 
@@ -5418,11 +5784,11 @@ fn type_mesh_end() -> Rule {
 }
 
 fn type_pool() -> Rule {
-    not_in(Lang::Cloud, seq!("TYPE-POOL", re(r"^\w+$")))
+    not_in(Lang::Cloud, seq!("TYPE-POOL", re(r"^(\/\w+\/\w*|\w+)$")))
 }
 
 fn type_pools() -> Rule {
-    not_in(Lang::Cloud, seq!("TYPE-POOLS", re(r"^\w+$")))
+    not_in(Lang::Cloud, seq!("TYPE-POOLS", re(r"^(\/\w+\/\w*|\w+)$")))
 }
 
 fn uline() -> Rule {
@@ -5490,7 +5856,7 @@ fn verification_message() -> Rule {
 
 fn wait() -> Rule {
     not_in(
-        Lang::KeyUser,
+        Lang::Cloud,
         seq!(
             "WAIT",
             alt!(
@@ -5541,7 +5907,8 @@ fn while_() -> Rule {
             "FROM",
             E::Source,
             "NEXT",
-            E::Source
+            E::Source,
+            opt(seq!("RANGE", E::Source))
         ))
     )
 }

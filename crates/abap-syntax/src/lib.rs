@@ -454,15 +454,21 @@ fn substitute(body: &str, args: &[String]) -> String {
         out.push_str(&lexed.source[pos..t.span.start]);
         let literal = matches!(t.kind, TokenKind::String | TokenKind::Comment);
         if !literal && t.text.contains('&') {
-            let mut text = t.text.clone();
-            for (i, a) in args.iter().enumerate().take(9).rev() {
-                text = text.replace(&format!("&{}", i + 1), a);
+            // in one pass: an argument like '[&1..&2]' keeps its text
+            let mut rest = t.text.as_str();
+            while let Some(at) = rest.find('&') {
+                out.push_str(&rest[..at]);
+                rest = &rest[at + 1..];
+                match rest.chars().next().and_then(|c| c.to_digit(10)) {
+                    Some(n @ 1..=9) => {
+                        // a placeholder without argument becomes empty
+                        out.push_str(args.get(n as usize - 1).map_or("", String::as_str));
+                        rest = &rest[1..];
+                    }
+                    _ => out.push('&'),
+                }
             }
-            // placeholders without argument become empty
-            for i in (1..=9).rev() {
-                text = text.replace(&format!("&{i}"), "");
-            }
-            out.push_str(&text);
+            out.push_str(rest);
         } else {
             out.push_str(&lexed.source[t.span.clone()]);
         }
@@ -980,6 +986,22 @@ CAST zcl( lo_any )->a = 1."
             f.tokens()[first_expanded.tokens[0]].start,
             f.tokens()[call.tokens[0]].start
         );
+    }
+
+    /// SAP's CL_FDT_XL_SPREADSHEET passes texts with placeholders of their own.
+    #[test]
+    fn placeholders_in_macro_arguments_stay() {
+        let file = parse(
+            "DEFINE m.\n  a&1b = &3 && &9 && c.\nEND-OF-DEFINITION.\nm '14' '2' '[&1..&2]'.\nm x '2' '&1'.",
+        );
+        let texts: Vec<String> = file
+            .statements
+            .iter()
+            .filter(|s| s.kind == StatementKind::Move)
+            .map(|s| join_tokens(file.statement_tokens(s)))
+            .collect();
+        assert_eq!(texts[1], "axb = '&1' && && c.");
+        assert!(texts[0].contains("'[&1..&2]'"), "{texts:?}");
     }
 
     #[test]

@@ -10,6 +10,11 @@
   "type": "Extract"
  },
  {
+  "abap": "EXTRACT op-raster.",
+  "expect": "match",
+  "type": "Extract"
+ },
+ {
   "abap": "EXTRACT header.",
   "expect": "unknown",
   "release": "Newest",

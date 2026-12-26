@@ -165,11 +165,10 @@ const LIST_KEYWORDS: [&str; 26] = [
     "SINGLE",
 ];
 /// Words of ABAP SQL that cannot name a column.
-const SQL_RESERVED: [&str; 17] = [
+const SQL_RESERVED: [&str; 16] = [
     "APPENDING",
     "AS",
     "CASE",
-    "CONNECTION",
     "EXCEPT",
     "EXISTS",
     "FOR",

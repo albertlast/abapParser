@@ -180,5 +180,57 @@
   "expect": "unknown",
   "release": "Newest",
   "lang": "KeyUser"
+ },
+ {
+  "abap": "CALL FUNCTION 'Z_SOMETHING'\n  EXCEPTIONS\n    99     = 1\n    01     = 2\n    OTHERS = 3.",
+  "expect": "match",
+  "type": "CallFunction"
+ },
+ {
+  "abap": "CALL FUNCTION 'Z_SOMETHING' EXCEPTIONS 01 = 1 error_message = 2.",
+  "expect": "match",
+  "type": "CallFunction"
+ },
+ {
+  "abap": "CALL FUNCTION 'Z_SOMETHING' EXCEPTIONS 01 = 1.",
+  "expect": "unknown",
+  "release": "Newest",
+  "lang": "Cloud"
+ },
+ {
+  "abap": "CALL FUNCTION 'ANY_FUNCTION'\n  EXPORTING is_variant = g_variant\n  IMPORTING es-variant = gx_variant\n  EXCEPTIONS not_found = 2.",
+  "expect": "match",
+  "type": "CallFunction"
+ },
+ {
+  "abap": "CALL FUNCTION 'ANY_FUNCTION' EXPORTING is-variant = g_variant.",
+  "expect": "match",
+  "type": "CallFunction"
+ },
+ {
+  "abap": "CALL FUNCTION 'ANY_FUNCTION' CHANGING cs-variant-x = g_variant.",
+  "expect": "match",
+  "type": "CallFunction"
+ },
+ {
+  "abap": "CALL FUNCTION 'ANY_FUNCTION' TABLES t-tab = gt_tab.",
+  "expect": "match",
+  "type": "CallFunction"
+ },
+ {
+  "abap": "CALL METHOD lo_obj->meth IMPORTING es-variant = gx_variant.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "lo_obj->meth( IMPORTING es-variant = gx_variant ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "lo_obj->meth( EXPORTING is-variant = g_variant ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "RECEIVE RESULTS FROM FUNCTION 'ANY_FUNCTION' IMPORTING es-variant = gx_variant.",
+  "expect": "unknown"
  }
 ]

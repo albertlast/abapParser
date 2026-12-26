@@ -48,5 +48,37 @@
   "abap": "AT %FG01.",
   "expect": "match",
   "type": "At"
+ },
+ {
+  "abap": "AT op-raster.",
+  "expect": "match",
+  "type": "At"
+ },
+ {
+  "abap": "AT LINE-SELECTION.",
+  "expect": "match",
+  "type": "AtLineSelection"
+ },
+ {
+  "abap": "AT USER-COMMAND.",
+  "expect": "match",
+  "type": "AtUserCommand"
+ },
+ {
+  "abap": "AT SELECTION-SCREEN.",
+  "expect": "match",
+  "type": "AtSelectionScreen"
+ },
+ {
+  "abap": "AT op-.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "AT op-raster-.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "AT op - raster.",
+  "expect": "unknown"
  }
 ]

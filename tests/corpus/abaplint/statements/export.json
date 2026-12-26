@@ -130,6 +130,11 @@
   "type": "Export"
  },
  {
+  "abap": "EXPORT h_sch_pos 'C' TO DATABASE indx(sd) ID h_srtfd.",
+  "expect": "match",
+  "type": "Export"
+ },
+ {
   "abap": "EXPORT moo1 FROM lv_moo1 TO DATABASE indx(~a) ID lv_id.",
   "expect": "match",
   "type": "Export"
@@ -138,6 +143,18 @@
   "abap": "EXPORT ok-code = ok-code TO MEMORY ID 'OK-CODE'.",
   "expect": "match",
   "type": "Export"
+ },
+ {
+  "abap": "EXPORT 'C' = foo TO MEMORY ID 'FOO'.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "EXPORT 'C' FROM foo TO MEMORY ID 'FOO'.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "EXPORT foo 'C' FROM bar TO MEMORY ID 'FOO'.",
+  "expect": "unknown"
  },
  {
   "abap": "EXPORT foo TO MEMORY ID 'MOO'.",

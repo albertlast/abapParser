@@ -1,0 +1,29 @@
+[
+ {
+  "abap": "MULTIPLY i BY 2.",
+  "expect": "match",
+  "type": "Multiply"
+ },
+ {
+  "abap": "MULTIPLY i BY struc-field.",
+  "expect": "match",
+  "type": "Multiply"
+ },
+ {
+  "abap": "MULTIPLY i BY ref->*.",
+  "expect": "match",
+  "type": "Multiply"
+ },
+ {
+  "abap": "MULTIPLY i BY i + 1.",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MULTIPLY i BY lcl=>get( ).",
+  "expect": "unknown"
+ },
+ {
+  "abap": "MULTIPLY i BY - 1.",
+  "expect": "unknown"
+ }
+]
