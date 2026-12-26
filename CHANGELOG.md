@@ -7,6 +7,8 @@ Wrong results found in a review of the project (2026-12-26).
 - **`APPEND LINES OF a TO idx TO b`:** the index was reported as written; only the last `TO` names the table. `STEP n` of `APPEND`, `INSERT` and `DELETE` reads `n`, and `step` is no data object.
 - **`ADD ... THEN ... UNTIL`, `ADD ... FROM ... TO` and `CONVERT KEY OF`:** the operands instead of the keywords, and the result as written. Data objects named like a keyword, as in `APPEND step-a TO t`, are operands.
 - **Long answers of the data preview are not cut without notice:** lookups in tables, like the classes implementing an interface, took at most 1000 rows as the whole answer. A full answer is now asked again with up to 10,000 rows; if it still looks cut, `notes` says so and the answer is not cached.
+- **MCP 2026-07-28 and 2025-11-25:** `abap mcp` speaks the current protocol, where each request names its version in `_meta` and there is no handshake (`server/discover`, `resultType`, cache hints, `subscriptions/listen`), and the versions with `initialize` as before, with 2025-11-25 as the newest. A version it does not know gets the list of those it does. Tested with the official TypeScript (1.32, 2.6) and Python (2.4) clients and against the schemas of both versions.
+- **Cancelled MCP requests** get no answer, and those still waiting are not worked on; `notifications/cancelled` was ignored.
 - **Dependencies:** `Cargo.lock` updated to versions without known advisories (rustls, rustls-webpki, the root certificates, serde_json).
 
 From the feedback of a host on the SAP_BASIS 7.50 system with 0.7.1 (2026-12-01).
