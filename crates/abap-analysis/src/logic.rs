@@ -20,7 +20,7 @@ use abap_syntax::system::{self, SystemField};
 use abap_syntax::{decl, join_tokens, File, Statement, StatementKind as K, Token, TokenKind};
 
 use crate::args::{call_args, Actual, At, CallArgs};
-use crate::calls::{span_of, type_info, CallExtractor, SymbolsResolver};
+use crate::calls::{includes_interface, span_of, type_info, CallExtractor, SymbolsResolver};
 use crate::context::statement_blocks;
 use crate::db::{db_access_with, literal_constants};
 use crate::workspace::{Object, Workspace};
@@ -344,17 +344,18 @@ impl<'w> Engine<'w> {
         None
     }
 
-    /// Classes implementing an interface: in the object `o` and, through the
-    /// workspace, in the sources.
+    /// Classes implementing an interface, also through one that includes it:
+    /// in the object `o` and, through the workspace, in the sources.
     fn implementations(&self, o: usize, interface: &str) -> Vec<String> {
-        let mut out: Vec<String> = self.objects[o]
-            .symbols
+        let symbols = &self.objects[o].symbols;
+        let mut out: Vec<String> = symbols
             .classes
             .iter()
             .filter(|c| {
-                c.interfaces
-                    .iter()
-                    .any(|i| i.name.eq_ignore_ascii_case(interface))
+                let named: Vec<&str> = c.interfaces.iter().map(|i| i.name.as_str()).collect();
+                // interfaces of other objects: the workspace lists their
+                // classes
+                includes_interface(symbols, &named, interface, &|_| Vec::new())
             })
             .map(|c| c.name.clone())
             .collect();
@@ -499,16 +500,28 @@ impl<'w> Engine<'w> {
                     return out;
                 }
                 // a method of an interface: any implementation may run
-                let interface = self.holder(o, &class, depth).is_some_and(|h| {
-                    self.objects[h]
-                        .symbols
-                        .interfaces
-                        .iter()
-                        .any(|i| i.name.eq_ignore_ascii_case(&class))
-                });
-                if !interface || name.contains('~') {
+                let Some(holder) = self.holder(o, &class, depth) else {
                     return Vec::new();
-                }
+                };
+                let Some(interface) = self.objects[holder]
+                    .symbols
+                    .interfaces
+                    .iter()
+                    .find(|i| i.name.eq_ignore_ascii_case(&class))
+                else {
+                    return Vec::new();
+                };
+                // a method of an interface it includes is named with that
+                // one, `lo->zif_inner~run( )`, or by an alias
+                let method = match interface
+                    .aliases
+                    .iter()
+                    .find(|a| a.name.eq_ignore_ascii_case(name))
+                {
+                    Some(a) => a.component.clone(),
+                    None if name.contains('~') => name.to_string(),
+                    None => format!("{class}~{name}"),
+                };
                 // CALL BADI runs the active implementations of the BAdI
                 let classes = match (&c.badi, self.workspace) {
                     (Some(badi), Some(ws)) => ws
@@ -520,7 +533,6 @@ impl<'w> Engine<'w> {
                 if classes.len() > MAX_IMPLEMENTATIONS {
                     return Vec::new();
                 }
-                let method = format!("{class}~{name}");
                 let mut out = Vec::new();
                 for cls in &classes {
                     if let Some(found) = self.method_in(o, cls, &method, depth) {

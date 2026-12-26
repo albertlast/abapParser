@@ -13,7 +13,8 @@ use abap_syntax::{File, StatementKind as K};
 use serde::Deserialize;
 
 use crate::calls::{
-    method_defined, type_info, CallExtractor, SymbolsResolver, TypeResolver, ValueType,
+    includes_interface, method_defined, type_info, CallExtractor, SymbolsResolver, TypeResolver,
+    ValueType,
 };
 use crate::ddic;
 
@@ -1549,15 +1550,19 @@ impl Workspace {
             }
         };
         // a where-used list also names classes only using the interface:
-        // keep those whose definition implements it; long lists are kept
-        // unchecked, they are too many to follow anyway
+        // keep those whose definition implements it, itself or through an
+        // interface that includes it; long lists are kept unchecked, they
+        // are too many to follow anyway
         let classes = if candidates.len() > MAX_CHECKED_IMPLEMENTATIONS {
             candidates
         } else {
             let implements = parallel_map(&candidates, |c| {
                 self.object(&SourceRef::class(c)).is_some_and(|o| {
-                    type_info(&o.symbols, c)
-                        .is_some_and(|i| i.interfaces.iter().any(|x| x.eq_ignore_ascii_case(&key)))
+                    type_info(&o.symbols, c).is_some_and(|i| {
+                        includes_interface(&o.symbols, &i.interfaces, &key, &|other| {
+                            self.included_interfaces(other)
+                        })
+                    })
                 })
             });
             candidates
@@ -1571,6 +1576,16 @@ impl Workspace {
             .unwrap()
             .insert(key, classes.clone());
         classes
+    }
+
+    /// The interfaces a global interface includes.
+    fn included_interfaces(&self, interface: &str) -> Vec<String> {
+        self.object(&SourceRef::interface(interface))
+            .and_then(|o| {
+                let info = type_info(&o.symbols, interface)?;
+                Some(info.interfaces.iter().map(|i| i.to_string()).collect())
+            })
+            .unwrap_or_default()
     }
 
     /// Global classes inheriting directly from a class, as far as the
@@ -2397,6 +2412,78 @@ ENDCLASS.",
         assert!(g.missing.is_empty(), "{:?}", g.missing);
         assert!(g.errors.is_empty(), "{:?}", g.errors);
         ws.logic(&SourceRef::class("ZCL_ANY"), 2);
+    }
+
+    /// A class implements the interfaces included in the one it names; its
+    /// methods are named after the interface that has them.
+    #[test]
+    fn implementations_through_including_interfaces() {
+        let provider = || {
+            let mut p = MemoryProvider::new();
+            for (name, body) in [
+                ("ZIF_INNER", "METHODS run."),
+                (
+                    "ZIF_OUTER",
+                    "INTERFACES zif_inner.\n  ALIASES go FOR zif_inner~run.",
+                ),
+                ("ZIF_OUTMOST", "INTERFACES: zif_other, zif_outer."),
+                ("ZIF_OTHER", "METHODS stop."),
+            ] {
+                p.insert(
+                    SourceRef::interface(name),
+                    format!("INTERFACE {name} PUBLIC.\n  {body}\nENDINTERFACE."),
+                );
+            }
+            for (class, interface, method, table) in [
+                ("ZCL_DIRECT", "zif_inner", "zif_inner~run", "zdirect"),
+                ("ZCL_NESTED", "zif_outer", "zif_inner~run", "znested"),
+                ("ZCL_DEEP", "zif_outmost", "zif_inner~run", "zdeep"),
+                ("ZCL_OTHER", "zif_other", "zif_other~stop", "zother"),
+            ] {
+                p.insert(
+                SourceRef::class(class),
+                format!(
+                    "CLASS {class} DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES {interface}.\nENDCLASS.\nCLASS {class} IMPLEMENTATION.\n  METHOD {method}.\n    DELETE FROM {table} WHERE id = 1.\n  ENDMETHOD.\nENDCLASS."
+                ),
+            );
+            }
+            p
+        };
+        let ws = Workspace::new(Box::new(provider()));
+        assert_eq!(
+            ws.implementations("zif_inner"),
+            ["ZCL_DEEP", "ZCL_DIRECT", "ZCL_NESTED"]
+        );
+        assert_eq!(ws.implementations("ZIF_OUTER"), ["ZCL_DEEP", "ZCL_NESTED"]);
+        assert_eq!(ws.implementations("ZIF_OTHER"), ["ZCL_DEEP", "ZCL_OTHER"]);
+        // through the inner interface, and through the outer one with the
+        // name of the inner or an alias
+        for (reference, call, tables) in [
+            (
+                "zif_inner",
+                "run",
+                ["ZDIRECT", "ZNESTED", "ZDEEP"].as_slice(),
+            ),
+            ("zif_outer", "zif_inner~run", &["ZNESTED", "ZDEEP"]),
+            ("zif_outer", "go", &["ZNESTED", "ZDEEP"]),
+            ("zif_outmost", "zif_inner~run", &["ZDEEP"]),
+        ] {
+            let mut p = provider();
+            p.insert(
+                SourceRef::program("ZREPORT"),
+                format!("REPORT zreport.\nDATA lo TYPE REF TO {reference}.\nSTART-OF-SELECTION.\n  lo->{call}( )."),
+            );
+            let ws = Workspace::new(Box::new(p));
+            let logic = ws.logic(&SourceRef::program("ZREPORT"), 2);
+            let logic = serde_json::to_string(&logic).unwrap();
+            for table in ["ZDIRECT", "ZNESTED", "ZDEEP", "ZOTHER"] {
+                assert_eq!(
+                    logic.contains(table),
+                    tables.contains(&table),
+                    "{reference} {call}: {table}"
+                );
+            }
+        }
     }
 
     #[test]

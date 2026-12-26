@@ -39,7 +39,11 @@ impl Tables {
     pub(super) fn of(provider: &FsProvider, groups: &HashMap<String, String>) -> Self {
         let mut relations = Table::new(&["CLSNAME", "REFCLSNAME", "RELTYPE", "VERSION"]);
         let r = provider.relations();
-        for (kind, map) in [("1", &r.implementers), ("2", &r.subclasses)] {
+        for (kind, map) in [
+            ("0", &r.including),
+            ("1", &r.implementers),
+            ("2", &r.subclasses),
+        ] {
             for (target, classes) in map {
                 for class in classes {
                     relations.rows.push(row(&[class, target, kind, "1"]));

@@ -180,28 +180,63 @@ pub(crate) fn non_empty(value: Option<&String>) -> Option<String> {
 }
 
 /// Relation types of the class relations, SEOMETAREL-RELTYPE.
-#[derive(Clone, Copy)]
-pub(crate) enum Relation {
-    Implements = 1,
-    Inherits = 2,
-}
+const INCLUDES_INTERFACE: &str = "0";
+const IMPLEMENTS: &str = "1";
+const INHERITS: &str = "2";
 
-/// Classes with a relation to `name` in the class relations (SEOMETAREL);
-/// `None` when the query cannot be answered.
-pub(crate) fn related_classes(
-    select: Select,
-    name: &str,
-    relation: Relation,
-) -> Result<Option<Vec<String>>> {
-    let key = name.to_ascii_uppercase();
+/// Classes inheriting directly from a class, from the class relations
+/// (SEOMETAREL); `None` when the query cannot be answered.
+pub(crate) fn subclasses(select: Select, class: &str) -> Result<Option<Vec<String>>> {
+    let key = class.to_ascii_uppercase();
     if !is_name(&key) {
         return Ok(Some(Vec::new()));
     }
     let query = Query::new("SEOMETAREL", &["CLSNAME"])
         .filter("REFCLSNAME", [key])
-        .filter("RELTYPE", [(relation as u8).to_string()])
+        .filter("RELTYPE", [INHERITS])
         .filter("VERSION", ["1"]);
     Ok(select("class relations", &query)?.map(first_column))
+}
+
+/// Classes implementing an interface, also through an interface that
+/// includes it, from the class relations (SEOMETAREL); `None` when a query
+/// cannot be answered. The relations list a class under the interfaces its
+/// definition names, and only at times under those included in them.
+pub(crate) fn implementing_classes(select: Select, interface: &str) -> Result<Option<Vec<String>>> {
+    let key = interface.to_ascii_uppercase();
+    if !is_name(&key) {
+        return Ok(Some(Vec::new()));
+    }
+    let mut classes = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::from([key.clone()]);
+    // interfaces to ask about: this one, then those including it
+    let mut ask = vec![key];
+    while !ask.is_empty() {
+        let mut including = Vec::new();
+        for chunk in ask.chunks(50) {
+            let query = Query::new("SEOMETAREL", &["CLSNAME", "RELTYPE"])
+                .filter("REFCLSNAME", chunk.iter().cloned())
+                .filter("RELTYPE", [INCLUDES_INTERFACE, IMPLEMENTS])
+                .filter("VERSION", ["1"]);
+            let Some(rows) = select("class relations", &query)? else {
+                return Ok(None);
+            };
+            for row in rows {
+                let Some(name) = non_empty(row.first()) else {
+                    continue;
+                };
+                if row.get(1).is_some_and(|t| t.trim() == INCLUDES_INTERFACE) {
+                    if is_name(&name) && seen.insert(name.clone()) {
+                        including.push(name);
+                    }
+                } else {
+                    classes.insert(name);
+                }
+            }
+        }
+        ask = including;
+    }
+    Ok(Some(classes.into_iter().collect()))
 }
 
 /// The data definition of a CDS entity from the dependencies of the data

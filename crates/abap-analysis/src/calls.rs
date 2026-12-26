@@ -79,6 +79,37 @@ pub(crate) fn type_info<'a>(symbols: &'a m::FileSymbols, name: &str) -> Option<T
         })
 }
 
+/// Whether one of the interfaces named is `wanted` or includes it. `other`
+/// gives the interfaces included in one `symbols` does not have.
+pub(crate) fn includes_interface(
+    symbols: &m::FileSymbols,
+    named: &[&str],
+    wanted: &str,
+    other: &dyn Fn(&str) -> Vec<String>,
+) -> bool {
+    let mut names: Vec<String> = named.iter().map(|n| n.to_ascii_uppercase()).collect();
+    let mut at = 0;
+    while let Some(name) = names.get(at).cloned() {
+        if name.eq_ignore_ascii_case(wanted) {
+            return true;
+        }
+        at += 1;
+        // the interfaces named come first, those they include after them
+        let included = match type_info(symbols, &name) {
+            Some(i) => i.interfaces.iter().map(|x| x.to_string()).collect(),
+            None if names[at..].iter().any(|n| n.eq_ignore_ascii_case(wanted)) => return true,
+            None => other(&name),
+        };
+        for i in included {
+            let i = i.to_ascii_uppercase();
+            if !names.contains(&i) {
+                names.push(i);
+            }
+        }
+    }
+    false
+}
+
 fn value_type(t: &Option<m::Typing>) -> Option<ValueType> {
     match t {
         Some(t) if t.kind == m::TypingKind::TypeRefTo => t.name.clone().map(ValueType::Ref),
