@@ -141,10 +141,17 @@ pub struct AdtProvider {
     notes: Mutex<Vec<String>>,
     /// `SAP_BASIS 750 SP 0035`, read once, for messages only
     release: Mutex<Option<String>>,
+    /// where the discovery and the system components are kept between
+    /// runs, with the cache: `<cache>/adt/`
+    setup: Option<std::path::PathBuf>,
     /// write method, path, status, duration and SQL of every request to
     /// stderr, set by `ABAP_ADT_LOG=1`; never headers or credentials
     log: bool,
 }
+
+/// The kept answers of the session setup, in the cache folder.
+const DISCOVERY_FILE: &str = "adt/discovery.xml";
+const COMPONENTS_FILE: &str = "adt/components.xml";
 
 /// A BAdI looked up or being looked up: empty until the lookup is done.
 type BadiSlot = Arc<Mutex<Option<Option<Badi>>>>;
@@ -340,6 +347,7 @@ impl AdtProvider {
             capabilities: Mutex::new(None),
             notes: Mutex::new(Vec::new()),
             release: Mutex::new(None),
+            setup: None,
             log: std::env::var("ABAP_ADT_LOG").is_ok_and(|v| !v.is_empty() && v != "0"),
         }
     }
@@ -351,6 +359,30 @@ impl AdtProvider {
         match &adt.proxy_error {
             Some(e) => Err(SourceError::Other(e.clone())),
             None => Ok(adt),
+        }
+    }
+
+    /// Keeps the discovery and the system components in `dir`, so a later
+    /// run needs neither request; like the cache, they stay until the
+    /// folder is deleted.
+    pub fn with_setup_cache(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.setup = Some(dir.into());
+        self
+    }
+
+    /// A kept answer of the session setup.
+    fn kept(&self, name: &str) -> Option<String> {
+        let dir = self.setup.as_ref()?;
+        std::fs::read_to_string(dir.join(name))
+            .ok()
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Keeps an answer of the session setup; a cache that cannot be
+    /// written only costs the request next time.
+    fn keep(&self, name: &str, text: &str) {
+        if let (Some(dir), false) = (&self.setup, text.is_empty()) {
+            let _ = crate::cache::write_atomic(&dir.join(name), text);
         }
     }
 
@@ -390,6 +422,15 @@ impl AdtProvider {
         if let Some(c) = self.capabilities.lock().unwrap().clone() {
             return c;
         }
+        // kept from an earlier run: the session opens with the first POST
+        if let Some(xml) = self.kept(DISCOVERY_FILE) {
+            return self
+                .capabilities
+                .lock()
+                .unwrap()
+                .get_or_insert_with(|| Capabilities::from_discovery(&xml))
+                .clone();
+        }
         // the discovery that opens the session also tells what is offered
         {
             let mut session = self.session.lock().unwrap();
@@ -412,11 +453,18 @@ impl AdtProvider {
         if let Some(r) = slot.as_ref() {
             return r.clone();
         }
-        let xml = self
-            .get("/sap/bc/adt/system/components", "*/*")
-            .ok()
-            .flatten()
-            .unwrap_or_default();
+        let xml = match self.kept(COMPONENTS_FILE) {
+            Some(xml) => xml,
+            None => {
+                let xml = self
+                    .get("/sap/bc/adt/system/components", "*/*")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                self.keep(COMPONENTS_FILE, &xml);
+                xml
+            }
+        };
         let release = xml
             .split("<atom:entry>")
             .find(|e| e.contains("<atom:id>SAP_BASIS</atom:id>"))
@@ -526,10 +574,11 @@ impl AdtProvider {
             .join("; ");
         // the same answer tells what the system offers
         let xml = response.body_mut().read_to_string().unwrap_or_default();
-        self.capabilities
-            .lock()
-            .unwrap()
-            .get_or_insert_with(|| Capabilities::from_discovery(&xml));
+        let mut capabilities = self.capabilities.lock().unwrap();
+        if capabilities.is_none() {
+            *capabilities = Some(Capabilities::from_discovery(&xml));
+            self.keep(DISCOVERY_FILE, &xml);
+        }
         Ok((token, cookies))
     }
 
@@ -1558,6 +1607,48 @@ mod tests {
                 .any(|p| p.contains("ddicEntityName=SEOMETAREL")),
             "{paths:?}"
         );
+    }
+
+    #[test]
+    fn session_setup_is_kept_with_the_cache() {
+        let dir = std::env::temp_dir().join(format!("abap-setup-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let discovery = "<app:collection href=\"/sap/bc/adt/datapreview/freestyle\"><atom:title>x</atom:title></app:collection>";
+        let (url, requests) = serve(vec![
+            ("/sap/bc/adt/discovery", 200, discovery),
+            (
+                "/sap/bc/adt/system/components",
+                200,
+                "<atom:entry><atom:id>SAP_BASIS</atom:id><atom:title>750;SAPK-75035INSAPBASIS;0035;SAP Basis Component</atom:title></atom:entry>",
+            ),
+        ]);
+        let note = "enhancements: not available (the ADT discovery has no enhancements/enhoxhh to read their code, SAP_BASIS 750 SP 0035)";
+        let first = AdtProvider::new(AdtConfig::new(&url, "user", "secret")).with_setup_cache(&dir);
+        assert!(first
+            .enhancements(&["ZPROG".to_string()], &[])
+            .unwrap()
+            .is_empty());
+        assert_eq!(first.notes(), [note]);
+        let paths: Vec<String> = requests.try_iter().collect();
+        assert_eq!(paths.len(), 2, "{paths:?}");
+
+        // a later run: the same answer, no request
+        let again = AdtProvider::new(AdtConfig::new(&url, "user", "secret")).with_setup_cache(&dir);
+        assert!(again
+            .enhancements(&["ZPROG".to_string()], &[])
+            .unwrap()
+            .is_empty());
+        assert_eq!(again.notes(), [note]);
+        let paths: Vec<String> = requests.try_iter().collect();
+        assert!(paths.is_empty(), "{paths:?}");
+
+        // without a discovery kept, the session that the first POST opens
+        // keeps it
+        std::fs::remove_file(dir.join(DISCOVERY_FILE)).unwrap();
+        let third = AdtProvider::new(AdtConfig::new(&url, "user", "secret")).with_setup_cache(&dir);
+        third.capabilities();
+        assert!(dir.join(DISCOVERY_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
