@@ -836,6 +836,18 @@ impl<'a> Parser<'a> {
                         break;
                     }
                 }
+                // a mesh path, `mesh-a\_b[ wa WHERE c = 1 ]`
+                TokenKind::AssociationName => {
+                    links.push(Link::Component(self.pos));
+                    self.bump();
+                    if self
+                        .peek(0)
+                        .is_some_and(|b| b.kind == TokenKind::BracketLeft && !b.ws_before)
+                    {
+                        self.bump();
+                        links.push(Link::Table(self.mesh_condition()));
+                    }
+                }
                 TokenKind::BracketLeft => {
                     if self.kind_at(1) == Some(TokenKind::BracketRight) {
                         links.push(Link::Body);
@@ -906,6 +918,25 @@ impl<'a> Parser<'a> {
             })),
             first,
         ))
+    }
+
+    /// The inside of `[ ... ]` of a mesh path up to and including `]`: the
+    /// line it starts at, then `USING KEY k` and `WHERE cond`, or components.
+    fn mesh_condition(&mut self) -> Vec<Item> {
+        let mut items = Vec::new();
+        if !self.named_at() {
+            items.extend(self.source().map(Item::Value));
+        }
+        if self.eat_seq("USING KEY") {
+            self.bump();
+        }
+        if self.eat("WHERE") {
+            items.extend(self.component_cond().map(Item::Cond));
+            self.skip_to_bracket_close();
+        } else {
+            items.extend(self.table_expression());
+        }
+        items
     }
 
     /// The inside of `[ ... ]` up to and including `]`.
@@ -1965,6 +1996,30 @@ mod tests {
         assert_eq!(
             r("COND zif_x=>ty_nr( WHEN a IS INITIAL THEN b )."),
             [("a".into(), Read), ("b".into(), Read)]
+        );
+    }
+
+    #[test]
+    fn mesh_paths() {
+        use Access::*;
+        let of = |code: &str, target| refs_of(code, 2, target);
+        let pairs = |list: &[(&str, Access)]| -> Vec<(String, Access)> {
+            list.iter().map(|(n, a)| (n.to_string(), *a)).collect()
+        };
+        assert_eq!(
+            of(
+                r"x = m-a\_b[ wa USING KEY k WHERE c = n AND d = 1 ].",
+                false
+            ),
+            pairs(&[("wa", Read), ("n", Read), ("m", Read)])
+        );
+        assert_eq!(
+            of(r"x = m-a\_b[ wa c = n ]\_c[ wb ]-d.", false),
+            pairs(&[("wa", Read), ("n", Read), ("wb", Read), ("m", Read)])
+        );
+        assert_eq!(
+            of(r"x = m-a\_b[ t[ i ] ].", true),
+            pairs(&[("i", Read), ("t", Read), ("m", Write)])
         );
     }
 

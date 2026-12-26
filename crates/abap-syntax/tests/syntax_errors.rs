@@ -13,7 +13,7 @@ use abap_syntax::StatementKind;
 use serde::Deserialize;
 
 /// Baseline; raise when improving.
-const MIN_REJECTED: usize = 265;
+const MIN_REJECTED: usize = 268;
 
 /// Syntax errors the corpus really has, each confirmed by the syntax check
 /// of an SAP system: the end of the file's path and the start of the

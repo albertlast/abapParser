@@ -812,8 +812,10 @@ impl AdtProvider {
             if status == 200 {
                 rows = preview_rows(&text);
             }
-            // a limit of the system itself is a round number too
-            if rows.len().is_multiple_of(ROWS) {
+            // a limit of the system itself is a round number too; the table
+            // preview gives one row more than asked for when there are more
+            let extra = usize::from(service == TABLE_PREVIEW && rows.len() % ROWS == 1);
+            if (rows.len() - extra).is_multiple_of(ROWS) {
                 let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
                 self.add_note(format!(
                     "data preview: only the first {} rows read, there may be more ({query})",
@@ -1781,6 +1783,37 @@ mod tests {
             assert!(!dir.join("cut/lookups").exists());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The table preview gives one row more than asked for: 10,001 are cut.
+    #[test]
+    fn cut_answers_of_the_table_preview_are_noted() {
+        for (rows, cut) in [(1200, false), (1001, true), (10_001, true)] {
+            let (url, _requests) = serve(vec![
+                ("/sap/bc/adt/discovery", 200, ""),
+                ("/sap/bc/adt/datapreview/freestyle", 400, REJECTED),
+                (
+                    "/sap/bc/adt/datapreview/ddic?rowNumber=10000",
+                    200,
+                    classes(rows),
+                ),
+                (
+                    "/sap/bc/adt/datapreview/ddic?rowNumber=1000",
+                    200,
+                    classes(1001),
+                ),
+            ]);
+            let mut config = AdtConfig::new(&url, "user", "secret");
+            config.proxy = AdtProxy::Off;
+            let adt = AdtProvider::new(config);
+            assert_eq!(adt.implementations("zif_x").unwrap().len(), rows);
+            let notes = adt.notes();
+            assert_eq!(
+                notes.iter().any(|n| n.contains("only the first")),
+                cut,
+                "{rows}: {notes:?}"
+            );
+        }
     }
 
     #[test]

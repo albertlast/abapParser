@@ -67,6 +67,7 @@ pub fn syntax_error(file: &File, s: &Statement) -> Option<SyntaxError> {
         _ => None,
     };
     found
+        .or_else(|| c.step(s.kind))
         .or_else(|| c.strict_sql(s.kind))
         .or_else(|| c.dynamic_component())
         .or_else(|| c.builtin_without_argument(file))
@@ -212,11 +213,17 @@ impl<'a> Check<'a> {
         self.w.get(i).map(String::as_str).unwrap_or("")
     }
 
-    /// Positions of the word at depth 0.
+    /// Positions of the word at depth 0, not of a component or attribute
+    /// with that name.
     fn top(&self, word: &str) -> Vec<usize> {
         (0..self.w.len())
-            .filter(|&i| self.depth[i] == 0 && self.word(i) == word)
+            .filter(|&i| self.depth[i] == 0 && self.word(i) == word && !self.selected(i))
             .collect()
+    }
+
+    /// Whether the token is what a selector names: `s-index`, `lo->index`.
+    fn selected(&self, i: usize) -> bool {
+        i > 0 && matches!(self.word(i - 1), "-" | "->" | "=>" | "~")
     }
 
     /// A name, not an operator like `/`, `&&` or `=`, which are identifiers
@@ -876,6 +883,80 @@ impl<'a> Check<'a> {
         None
     }
 
+    /// The step size of `LINES OF`, `DELETE`, `LOOP` and `FOR`, as the syntax
+    /// check of the SAP trial 2025 has it: a literal is an integer and not
+    /// 0, positive with `LINES OF` and `DELETE`, 1 or -1 with `WHERE`;
+    /// `DELETE` takes no `WHERE` with it.
+    fn step(&self, kind: K) -> Option<SyntaxError> {
+        for i in 2..self.w.len() {
+            if self.word(i) != "STEP" || self.selected(i) || !self.t[i].ws_before {
+                continue;
+            }
+            let depth = self.depth[i];
+            // what the addition belongs to
+            let owner = (0..i)
+                .rev()
+                .take_while(|&k| self.depth[k] >= depth)
+                .filter(|&k| self.depth[k] == depth)
+                .find_map(|k| match self.word(k) {
+                    "LINES" if self.word(k + 1) == "OF" => Some("LINES"),
+                    "FOR" => Some("FOR"),
+                    "LOOP" if k == 0 && kind == K::Loop => Some("LOOP"),
+                    "DELETE" if k == 0 && kind == K::DeleteInternal => Some("DELETE"),
+                    // a condition may have a component `step`
+                    "WHERE" | "UNTIL" | "WHILE" => Some(""),
+                    _ => None,
+                });
+            let Some(owner) = owner.filter(|o| !o.is_empty()) else {
+                continue;
+            };
+            // the word before starts an operand: a data object `step`
+            if matches!(
+                self.word(i - 1),
+                "FROM" | "TO" | "INTO" | "KEY" | "DELETE" | "AT" | "IN" | "OF" | "ASSIGNING"
+            ) {
+                continue;
+            }
+            let filtered = (i + 2..self.w.len())
+                .take_while(|&k| {
+                    self.depth[k] >= depth
+                        && !(self.depth[k] == depth
+                            && (matches!(self.word(k), "FOR" | "NEXT" | "LET")
+                                || (self.word(k) == "(" && self.t[k].ws_before)))
+                })
+                .any(|k| self.depth[k] == depth && self.word(k) == "WHERE" && !self.selected(k));
+            if owner == "DELETE" && filtered {
+                return error(i, "STEP with WHERE");
+            }
+            // a literal: a string, or digits with a sign right before
+            if self.t[i + 1].kind == TokenKind::String {
+                return error(i + 1, "STEP takes an integer");
+            }
+            let sign = matches!(self.word(i + 1), "-" | "+")
+                && self.t.get(i + 2).is_some_and(|t| !t.ws_before);
+            let at = i + 1 + usize::from(sign);
+            let digits = self.word(at);
+            let operator = matches!(
+                self.word(at + 1),
+                "+" | "-" | "*" | "/" | "DIV" | "MOD" | "**"
+            );
+            if digits.is_empty() || operator || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let size = digits.trim_start_matches('0');
+            if size.is_empty() {
+                return error(at, "STEP 0");
+            }
+            if self.word(i + 1) == "-" && matches!(owner, "LINES" | "DELETE") {
+                return error(at, "STEP takes a positive number here");
+            }
+            if filtered && size != "1" {
+                return error(at, "STEP with WHERE is 1 or -1");
+            }
+        }
+        None
+    }
+
     fn insert_internal(&self) -> Option<SyntaxError> {
         let into: Vec<usize> = self
             .top("INTO")
@@ -895,7 +976,8 @@ impl<'a> Check<'a> {
         }
         if let Some(&into) = into.first() {
             if self.word(into + 1) == "TABLE" {
-                if let Some(&i) = self.top("INDEX").first() {
+                // after the table, which may be named like it
+                if let Some(i) = self.top("INDEX").into_iter().find(|&i| i > into + 2) {
                     return error(i, "INDEX with INTO TABLE");
                 }
             }
@@ -1569,6 +1651,82 @@ mod tests {
             "MESSAGE NEW zcx_x( ) TYPE 'E'.",
         ] {
             assert_eq!(check(ok), None, "{ok}");
+        }
+    }
+
+    /// Step sizes as the syntax check of the SAP trial 2025 has them.
+    #[test]
+    fn step_sizes() {
+        for (code, message) in [
+            ("APPEND LINES OF a STEP 0 TO b.", "STEP 0"),
+            (
+                "APPEND LINES OF a STEP -1 TO b.",
+                "STEP takes a positive number here",
+            ),
+            ("APPEND LINES OF a STEP '2' TO b.", "STEP takes an integer"),
+            (
+                "INSERT LINES OF a STEP -1 INTO TABLE b.",
+                "STEP takes a positive number here",
+            ),
+            ("t = VALUE #( ( LINES OF a STEP 0 ) ).", "STEP 0"),
+            (
+                "DELETE a STEP -2 FROM 5.",
+                "STEP takes a positive number here",
+            ),
+            ("DELETE a STEP n WHERE c = 1.", "STEP with WHERE"),
+            ("LOOP AT a INTO w STEP 0.", "STEP 0"),
+            (
+                "LOOP AT a INTO w STEP -2 WHERE c = 1.",
+                "STEP with WHERE is 1 or -1",
+            ),
+            (
+                "t = VALUE #( FOR w IN a STEP 2 WHERE ( c = 1 ) ( w ) ).",
+                "STEP with WHERE is 1 or -1",
+            ),
+            (
+                "t = VALUE #( FOR GROUPS g OF w IN a STEP 2 WHERE ( c = 1 ) GROUP BY w-c ( g ) ).",
+                "STEP with WHERE is 1 or -1",
+            ),
+        ] {
+            assert_eq!(check(code), Some(message), "{code}");
+        }
+        for ok in [
+            "APPEND LINES OF a STEP n TO b.",
+            "APPEND LINES OF a STEP - 1 TO b.",
+            "LOOP AT a INTO w STEP -2.",
+            "LOOP AT a INTO w STEP -1 WHERE c = 1.",
+            "LOOP AT a INTO w STEP n WHERE c = 1.",
+            "LOOP AT a INTO w STEP n + 2 WHERE c = 1.",
+            "t = VALUE #( FOR w IN a STEP 2 ( w ) ).",
+            // the condition is of another iteration
+            "t = VALUE #( FOR w IN a STEP 2 FOR v IN b WHERE ( c = 1 ) ( v ) ).",
+            // data objects and components named like the addition
+            "DELETE step WHERE c = 1.",
+            "DELETE a FROM step WHERE c = 1.",
+            "DELETE a WHERE step = 0.",
+            "LOOP AT a INTO step WHERE step = 2.",
+        ] {
+            assert_eq!(check(ok), None, "{ok}");
+        }
+    }
+
+    /// Components and tables named like an addition.
+    #[test]
+    fn names_like_additions() {
+        for ok in [
+            "INSERT wa INTO TABLE s-index.",
+            "INSERT wa INTO TABLE me->proxy->index.",
+            "INSERT wa INTO TABLE index.",
+            "INSERT LINES OF s-index INTO TABLE t.",
+        ] {
+            assert_eq!(check(ok), None, "{ok}");
+        }
+        for wrong in [
+            "INSERT wa INTO TABLE t INDEX 1.",
+            "INSERT wa INTO TABLE index INDEX 1.",
+            "INSERT wa INTO TABLE s-index INDEX 1.",
+        ] {
+            assert_eq!(check(wrong), Some("INDEX with INTO TABLE"), "{wrong}");
         }
     }
 

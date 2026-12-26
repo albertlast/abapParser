@@ -47,7 +47,17 @@ impl<P: SourceProvider> CachedProvider<P> {
     }
 
     fn path(&self, r: &SourceRef) -> PathBuf {
-        let mut name = r.name.replace('/', "#");
+        // SAP names like `<ICON>`: characters Windows has no file names with
+        let mut name = String::new();
+        for c in r.name.chars() {
+            match c {
+                '/' => name.push('#'),
+                '<' | '>' | ':' | '"' | '|' | '?' | '*' | '\\' => {
+                    name.push_str(&format!("%{:02X}", u32::from(c)));
+                }
+                c => name.push(c),
+            }
+        }
         if let Some(p) = r.part {
             name.push('.');
             name.push_str(p.as_str());
@@ -310,6 +320,25 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(third.origin.starts_with("memory:"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `INCLUDE <icon>.`: Windows has no file names with these characters.
+    #[test]
+    fn names_windows_has_no_files_for() {
+        let dir = std::env::temp_dir().join(format!("abap-cache-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut mem = MemoryProvider::new();
+        let icon = SourceRef::new(ObjectKind::Prog, "<ICON>");
+        mem.insert(icon.clone(), "TYPE-POOLS icon.");
+        let cached = CachedProvider::new(&dir, mem);
+        let symbol = SourceRef::new(ObjectKind::Prog, "<SYMBOL>");
+        for kept in [false, true] {
+            assert_eq!(cached.fetch(&icon).unwrap().unwrap().cached, kept);
+            assert!(cached.fetch(&symbol).unwrap().is_none());
+        }
+        assert!(dir.join("PROG/%3CICON%3E.abap").exists());
+        assert!(dir.join("PROG/%3CSYMBOL%3E.missing").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
