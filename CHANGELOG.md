@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Wrong results found in a review of the project (2026-12-26).
+
+- **`APPEND LINES OF a TO idx TO b`:** the index was reported as written; only the last `TO` names the table. `STEP n` of `APPEND`, `INSERT` and `DELETE` reads `n`, and `step` is no data object.
+- **`ADD ... THEN ... UNTIL`, `ADD ... FROM ... TO` and `CONVERT KEY OF`:** the operands instead of the keywords, and the result as written. Data objects named like a keyword, as in `APPEND step-a TO t`, are operands.
+- **Long answers of the data preview are not cut without notice:** lookups in tables, like the classes implementing an interface, took at most 1000 rows as the whole answer. A full answer is now asked again with up to 10,000 rows; if it still looks cut, `notes` says so and the answer is not cached.
+- **Dependencies:** `Cargo.lock` updated to versions without known advisories (rustls, rustls-webpki, the root certificates, serde_json).
+
 From the feedback of a host on the SAP_BASIS 7.50 system with 0.7.1 (2026-12-01).
 
 - **Call arguments:** calls of function modules, methods, forms and constructors have `arguments`, in the order written: the section (`exporting`, `importing`, `changing`, `receiving`, `tables`, `using`, `exceptions`), the parameter, or the `position` where it is not named, the operand as written in `value`, and in `constant` the value of a literal or of a constant of the source whose value is a literal. A host can apply its own rules for what a function module does with its arguments.

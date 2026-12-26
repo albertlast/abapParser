@@ -3,7 +3,9 @@
 //! the answers of lookups like the enhancements of a program or the
 //! implementations of an interface, under `lookups/`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -13,6 +15,9 @@ use crate::{Badi, Hook, ObjectKind, Result, Source, SourceError, SourceProvider,
 pub struct CachedProvider<P> {
     dir: PathBuf,
     inner: P,
+    /// lookups answered with a note: the inner provider may repeat such an
+    /// answer without one, and it is still none to keep
+    noted: Mutex<HashSet<PathBuf>>,
 }
 
 impl<P: SourceProvider> CachedProvider<P> {
@@ -22,6 +27,7 @@ impl<P: SourceProvider> CachedProvider<P> {
         CachedProvider {
             dir: dir.into(),
             inner,
+            noted: Mutex::new(HashSet::new()),
         }
     }
 
@@ -55,7 +61,12 @@ impl<P: SourceProvider> CachedProvider<P> {
         let notes = self.inner.notes().len();
         let answer = ask()?;
         // an answer the system could not give is no answer to keep
-        if self.inner.notes().len() == notes {
+        let path = self.lookup_path(kind, key);
+        let mut noted = self.noted.lock().unwrap();
+        if self.inner.notes().len() != notes {
+            noted.insert(path);
+        } else if !noted.contains(&path) {
+            drop(noted);
             self.keep(kind, key, &answer)?;
         }
         Ok(answer)
