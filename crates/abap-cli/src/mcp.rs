@@ -658,7 +658,7 @@ fn tools() -> Value {
         {
             "name": "get_logic",
             "title": "What procedures do",
-            "description": "Per procedure (method, form, function module): parameters and effects, i.e. the data, parameters and database tables written, by which statements, under which conditions, from which inputs; effects of called procedures included, for instance methods also their redefinitions in subclasses. detail=full gives every statement with conditions, data read and written, and the control flow.",
+            "description": "Per procedure (method, form, function module): parameters and effects, i.e. the data, parameters and database tables written, by which statements, under which conditions, from which inputs; effects of called procedures included, for instance methods also their redefinitions in subclasses. 'calls not followed' names the calls whose effects are missing from the answer: those into other objects are followed with a greater depth. detail=full gives every statement with conditions, data read and written, and the control flow.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1032,7 +1032,7 @@ ENDCLASS.",
         );
         assert!(
             text.contains(
-                "  writes ZORDERS (database table) at 8; from iv_id\n  statements:\n        8 UPDATE zorders SET status = 'S' WHERE id = iv_id.  when iv_id > 0\n"
+                "  writes ZORDERS (database table) at 8; from iv_id\n  calls not followed (other object): function Z_LOG at 9\n  statements:\n        8 UPDATE zorders SET status = 'S' WHERE id = iv_id.  when iv_id > 0\n"
             ),
             "{text}"
         );

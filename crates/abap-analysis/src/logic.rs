@@ -174,6 +174,27 @@ struct Proc {
     summary: Option<Summary>,
     /// being analyzed: a call back to it is recursion
     running: bool,
+    /// the procedures its calls were followed into
+    followed: Vec<Target>,
+    /// those of them whose effects it does not have: recursion, cancelled
+    unfinished: Vec<Target>,
+}
+
+/// A procedure: its object and its place there.
+type Target = (usize, usize);
+
+/// What a call may run.
+#[derive(Default)]
+struct Callees {
+    found: Vec<Target>,
+    /// class and name of what was not found, and why
+    open: Vec<(Option<String>, String, m::Unresolved)>,
+}
+
+impl Callees {
+    fn open(&mut self, c: &m::Call, reason: m::Unresolved) {
+        self.open.push((c.class.clone(), c.name.clone(), reason));
+    }
 }
 
 struct ObjectLogic {
@@ -232,6 +253,7 @@ impl<'w> Engine<'w> {
             }
             self.summary(o, k);
         }
+        self.mark_incomplete(o);
         let procs = std::mem::take(&mut self.objects[o].procs);
         let total = procs.len();
         let out: Vec<m::Procedure> = procs
@@ -241,6 +263,57 @@ impl<'w> Engine<'w> {
             .collect();
         self.not_analyzed += total - out.len();
         out
+    }
+
+    /// Notes in the procedures of an object which procedures they call have
+    /// incomplete effects.
+    fn mark_incomplete(&mut self, o: usize) {
+        let mut callers: HashMap<Target, Vec<Target>> = HashMap::new();
+        let mut open: Vec<Target> = Vec::new();
+        // a procedure, and the one called back it has no effects of
+        let mut cut: Vec<(Target, Target)> = Vec::new();
+        for (i, object) in self.objects.iter().enumerate() {
+            for (k, p) in object.procs.iter().enumerate() {
+                for t in &p.followed {
+                    callers.entry(*t).or_default().push((i, k));
+                }
+                if !p.procedure.not_followed.is_empty() {
+                    open.push((i, k));
+                }
+                cut.extend(p.unfinished.iter().map(|t| ((i, k), *t)));
+            }
+        }
+        let mut incomplete: BTreeSet<(Target, Target)> = BTreeSet::new();
+        // `whole` has the effects its callees miss: its own
+        let mut spread = |from: Vec<Target>, whole: Option<Target>| {
+            let mut seen: HashSet<Target> = from.iter().copied().collect();
+            let mut queue = from;
+            while let Some(t) = queue.pop() {
+                for c in callers.get(&t).into_iter().flatten() {
+                    if Some(*c) == whole {
+                        continue;
+                    }
+                    incomplete.insert((*c, t));
+                    if seen.insert(*c) {
+                        queue.push(*c);
+                    }
+                }
+            }
+        };
+        spread(open, None);
+        for (from, back) in &cut {
+            spread(vec![*from], Some(*back));
+        }
+        incomplete.extend(cut);
+        for (caller, t) in incomplete {
+            if caller.0 == o && caller != t {
+                let block = self.objects[t.0].procs[t.1].procedure.block.clone();
+                let through = &mut self.objects[o].procs[caller.1].procedure.incomplete_through;
+                if !through.contains(&block) {
+                    through.push(block);
+                }
+            }
+        }
     }
 
     /// An object loaded through the workspace, `depth` hops from the root.
@@ -277,6 +350,64 @@ impl<'w> Engine<'w> {
         let o = self.objects.len() - 1;
         self.loaded.insert(r, Some(o));
         Some(o)
+    }
+
+    /// Why an object `depth` hops from the root was not loaded.
+    fn not_loaded(&self, r: &SourceRef, depth: u32) -> m::Unresolved {
+        match self.workspace {
+            Some(ws) if depth <= self.max_depth => match ws.skip_reason(r) {
+                Some(why) => why,
+                None if ws.failed(&r.object()) => m::Unresolved::LookupFailed,
+                None => m::Unresolved::Missing,
+            },
+            _ => m::Unresolved::Depth,
+        }
+    }
+
+    /// Why something that should be in a loaded object is not there; a
+    /// single source may be a part of its object.
+    fn absent(&self) -> m::Unresolved {
+        match self.workspace {
+            Some(_) => m::Unresolved::Missing,
+            None => m::Unresolved::Depth,
+        }
+    }
+
+    /// Why a class or one of its superclasses is not at hand; none when all
+    /// of them are.
+    fn hierarchy_gap(&mut self, o: usize, class: &str, depth: u32) -> Option<m::Unresolved> {
+        let mut class = class.to_string();
+        for level in 0..10 {
+            if class.eq_ignore_ascii_case("object") {
+                return None;
+            }
+            let Some(holder) = self.holder(o, &class, depth) else {
+                let Some(ws) = self.workspace else {
+                    return Some(m::Unresolved::Depth);
+                };
+                let why = match ws.type_object(&class) {
+                    Some(object) => self.not_loaded(&object.reference, depth),
+                    None => {
+                        let refs = [SourceRef::class(&class), SourceRef::interface(&class)];
+                        match refs.iter().find_map(|r| ws.skip_reason(r)) {
+                            Some(why) => why,
+                            None if refs.iter().any(|r| ws.failed(r)) => {
+                                m::Unresolved::LookupFailed
+                            }
+                            None => m::Unresolved::Missing,
+                        }
+                    }
+                };
+                return Some(match why {
+                    m::Unresolved::Missing if level > 0 => m::Unresolved::HierarchyIncomplete,
+                    _ => why,
+                });
+            };
+            class = type_info(&self.objects[holder].symbols, &class)?
+                .superclass?
+                .to_string();
+        }
+        None
     }
 
     fn find(&self, o: usize, kind: &str, class: Option<&str>, name: &str) -> Option<usize> {
@@ -394,14 +525,14 @@ impl<'w> Engine<'w> {
     }
 
     /// Redefinitions of a method in the subclasses of a class, at any
-    /// depth; none when the class has too many subclasses to tell.
+    /// depth; `None` when there are too many to tell which one runs.
     fn redefinitions(
         &mut self,
         o: usize,
         class: &str,
         name: &str,
         depth: u32,
-    ) -> Vec<(usize, usize)> {
+    ) -> Option<Vec<Target>> {
         let mut out = Vec::new();
         let mut queue = vec![class.to_string()];
         let mut seen: Vec<String> = Vec::new();
@@ -411,7 +542,7 @@ impl<'w> Engine<'w> {
                     continue;
                 }
                 if seen.len() >= MAX_SUBCLASSES {
-                    return Vec::new();
+                    return None;
                 }
                 seen.push(sub.clone());
                 if let Some(h) = self.holder(o, &sub, depth) {
@@ -429,123 +560,186 @@ impl<'w> Engine<'w> {
                 queue.push(sub);
             }
         }
-        if out.len() > MAX_IMPLEMENTATIONS {
-            return Vec::new();
+        (out.len() <= MAX_IMPLEMENTATIONS).then_some(out)
+    }
+
+    /// Adds a method of a class and, when `dispatched`, its redefinitions in
+    /// subclasses: those of an abstract method are all there is to run.
+    /// False when the class is at hand and nothing implements the method.
+    fn add_method(
+        &mut self,
+        out: &mut Callees,
+        o: usize,
+        class: &str,
+        name: &str,
+        depth: u32,
+        dispatched: bool,
+    ) -> bool {
+        let found = self.method_in(o, class, name, depth);
+        out.found.extend(found);
+        if found.is_none() {
+            if let Some(why) = self.hierarchy_gap(o, class, depth) {
+                out.open
+                    .push((Some(class.to_string()), name.to_string(), why));
+                return true;
+            }
+        }
+        if !dispatched {
+            return found.is_some();
+        }
+        match self.redefinitions(o, class, name, depth) {
+            Some(more) => {
+                let any = !more.is_empty();
+                out.found.extend(more);
+                found.is_some() || any
+            }
+            None => {
+                out.open.push((
+                    Some(class.to_string()),
+                    name.to_string(),
+                    m::Unresolved::TooMany,
+                ));
+                true
+            }
+        }
+    }
+
+    /// The procedures a call may run: one, or for a method of an interface
+    /// its implementations; for an instance method also its redefinitions in
+    /// subclasses. What is not in the sources followed is `open`.
+    fn callees(&mut self, o: usize, c: &m::Call) -> Callees {
+        let mut out = Callees::default();
+        if c.dynamic {
+            out.open(c, m::Unresolved::Dynamic);
+            return out;
+        }
+        let depth = self.objects[o].depth + 1;
+        match c.kind {
+            m::CallKind::Form => {
+                let target = match c.program.as_deref() {
+                    Some(p) if !self.is_program(o, p) => {
+                        let r = SourceRef::program(p);
+                        let t = self.load(&r, depth);
+                        t.ok_or_else(|| self.not_loaded(&r, depth))
+                    }
+                    _ => Ok(o),
+                };
+                match target.map(|t| (t, self.find(t, "form", None, &c.name))) {
+                    Ok((t, Some(k))) => out.found.push((t, k)),
+                    Ok((_, None)) => out.open(c, self.absent()),
+                    Err(why) => out.open(c, why),
+                }
+            }
+            m::CallKind::Submit => {
+                let r = SourceRef::program(&c.name);
+                match self.load(&r, depth) {
+                    Some(t) => out.found.extend(
+                        self.objects[t]
+                            .procs
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| {
+                                matches!(p.procedure.block.kind.as_str(), "event" | "program")
+                            })
+                            .map(|(k, _)| (t, k)),
+                    ),
+                    None => out.open(c, self.not_loaded(&r, depth)),
+                }
+            }
+            // lock modules are generated; what they do is in the lock store
+            m::CallKind::Function if crate::stores::lock_module(&c.name).is_some() => {}
+            m::CallKind::Function => {
+                if let Some(k) = self.find(o, "function_module", None, &c.name) {
+                    out.found.push((o, k));
+                    return out;
+                }
+                let r = SourceRef::function_module(&c.name);
+                match self.load(&r, depth) {
+                    Some(t) => match self.find(t, "function_module", None, &c.name) {
+                        Some(k) => out.found.push((t, k)),
+                        None => out.open(c, self.absent()),
+                    },
+                    None => out.open(c, self.not_loaded(&r, depth)),
+                }
+            }
+            m::CallKind::Method | m::CallKind::Constructor => self.methods(o, c, depth, &mut out),
+            m::CallKind::Transaction | m::CallKind::Transformation | m::CallKind::Screen => {
+                out.open(c, m::Unresolved::NotLoaded)
+            }
+            // an include is a part of the source; dialog modules are called
+            // from the flow logic, outside of the procedures
+            m::CallKind::Include | m::CallKind::Module => {}
         }
         out
     }
 
-    /// The procedures a call may run that are in the sources: one, or for a
-    /// method of an interface its implementations; for an instance method
-    /// also its redefinitions in subclasses.
-    fn callees(&mut self, o: usize, c: &m::Call) -> Vec<(usize, usize)> {
-        if c.dynamic {
-            return Vec::new();
-        }
-        let depth = self.objects[o].depth + 1;
-        let one = match c.kind {
-            m::CallKind::Form => {
-                let target = match c.program.as_deref() {
-                    Some(p) if !self.is_program(o, p) => self.load(&SourceRef::program(p), depth),
-                    _ => Some(o),
-                };
-                target.and_then(|t| self.find(t, "form", None, &c.name).map(|k| (t, k)))
-            }
-            m::CallKind::Submit => {
-                let Some(t) = self.load(&SourceRef::program(&c.name), depth) else {
-                    return Vec::new();
-                };
-                return self.objects[t]
-                    .procs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, p)| matches!(p.procedure.block.kind.as_str(), "event" | "program"))
-                    .map(|(k, _)| (t, k))
-                    .collect();
-            }
-            // lock modules are generated; what they do is in the lock store
-            m::CallKind::Function if crate::stores::lock_module(&c.name).is_some() => None,
-            m::CallKind::Function => match self.find(o, "function_module", None, &c.name) {
-                Some(k) => Some((o, k)),
-                None => self
-                    .load(&SourceRef::function_module(&c.name), depth)
-                    .and_then(|t| {
-                        self.find(t, "function_module", None, &c.name)
-                            .map(|k| (t, k))
-                    }),
-            },
-            m::CallKind::Method | m::CallKind::Constructor => {
-                let Some(class) = c.class.clone() else {
-                    return Vec::new();
-                };
-                let name = if c.kind == m::CallKind::Constructor {
-                    "constructor"
-                } else {
-                    c.name.as_str()
-                };
-                // the object may be of a subclass redefining the method,
-                // unless the call names the implementation: super->m( ),
-                // static methods, constructors
-                let dispatched = c.kind == m::CallKind::Method
-                    && !c.is_static
-                    && !c
-                        .receiver
-                        .as_deref()
-                        .is_some_and(|r| r.eq_ignore_ascii_case("super"));
-                if let Some(found) = self.method_in(o, &class, name, depth) {
-                    let mut out = vec![found];
-                    if dispatched {
-                        out.extend(self.redefinitions(o, &class, name, depth));
-                    }
-                    return out;
-                }
-                // a method of an interface: any implementation may run
-                let Some(holder) = self.holder(o, &class, depth) else {
-                    return Vec::new();
-                };
-                let Some(interface) = self.objects[holder]
-                    .symbols
-                    .interfaces
-                    .iter()
-                    .find(|i| i.name.eq_ignore_ascii_case(&class))
-                else {
-                    return Vec::new();
-                };
-                // a method of an interface it includes is named with that
-                // one, `lo->zif_inner~run( )`, or by an alias
-                let method = match interface
-                    .aliases
-                    .iter()
-                    .find(|a| a.name.eq_ignore_ascii_case(name))
-                {
-                    Some(a) => a.component.clone(),
-                    None if name.contains('~') => name.to_string(),
-                    None => format!("{class}~{name}"),
-                };
-                // CALL BADI runs the active implementations of the BAdI
-                let classes = match (&c.badi, self.workspace) {
-                    (Some(badi), Some(ws)) => ws
-                        .badi(badi)
-                        .map(|b| crate::workspace::badi_classes(&b))
-                        .unwrap_or_default(),
-                    _ => self.implementations(o, &class),
-                };
-                if classes.len() > MAX_IMPLEMENTATIONS {
-                    return Vec::new();
-                }
-                let mut out = Vec::new();
-                for cls in &classes {
-                    if let Some(found) = self.method_in(o, cls, &method, depth) {
-                        out.push(found);
-                        out.extend(self.redefinitions(o, cls, &method, depth));
-                    }
-                }
-                out.dedup();
-                return out;
-            }
-            _ => None,
+    /// The methods a method call or the creation of an object may run.
+    fn methods(&mut self, o: usize, c: &m::Call, depth: u32, out: &mut Callees) {
+        let Some(class) = c.class.clone() else {
+            return out.open(c, m::Unresolved::UnknownType);
         };
-        one.into_iter().collect()
+        let name = if c.kind == m::CallKind::Constructor {
+            "constructor"
+        } else {
+            c.name.as_str()
+        };
+        // a method of an interface: any implementation may run
+        let interface = self.holder(o, &class, depth).and_then(|holder| {
+            self.objects[holder]
+                .symbols
+                .interfaces
+                .iter()
+                .find(|i| i.name.eq_ignore_ascii_case(&class))
+        });
+        let Some(interface) = interface else {
+            // the object may be of a subclass redefining the method, unless
+            // the call names the implementation: super->m( ), static
+            // methods, constructors
+            let dispatched = c.kind == m::CallKind::Method
+                && !c.is_static
+                && !c
+                    .receiver
+                    .as_deref()
+                    .is_some_and(|r| r.eq_ignore_ascii_case("super"));
+            // a constructor that is not written does nothing
+            let implicit = name.eq_ignore_ascii_case("constructor");
+            if !self.add_method(out, o, &class, name, depth, dispatched) && !implicit {
+                out.open(c, self.absent());
+            }
+            return;
+        };
+        // a method of an interface it includes is named with that one,
+        // `lo->zif_inner~run( )`, or by an alias
+        let method = match interface
+            .aliases
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case(name))
+        {
+            Some(a) => a.component.clone(),
+            None if name.contains('~') => name.to_string(),
+            None => format!("{class}~{name}"),
+        };
+        // CALL BADI runs the active implementations of the BAdI
+        let classes = match (&c.badi, self.workspace) {
+            (Some(badi), Some(ws)) => ws
+                .badi(badi)
+                .map(|b| crate::workspace::badi_classes(&b))
+                .unwrap_or_default(),
+            _ => self.implementations(o, &class),
+        };
+        if classes.len() > MAX_IMPLEMENTATIONS {
+            return out.open(c, m::Unresolved::TooMany);
+        }
+        // a BAdI without active implementations runs nothing
+        if classes.is_empty() && c.badi.is_none() {
+            return out.open(c, self.absent());
+        }
+        for cls in &classes {
+            // nothing to run: the method is optional, or abstract without a
+            // subclass
+            self.add_method(out, o, cls, &method, depth, true);
+        }
+        out.found.dedup();
     }
 
     /// Analyzes a procedure after the procedures it calls.
@@ -565,9 +759,21 @@ impl<'w> Engine<'w> {
         p.running = true;
         let calls = std::mem::take(&mut p.calls);
         for c in &calls {
-            for (o2, k2) in self.callees(o, &c.call) {
-                if (o2, k2) != (o, k) {
-                    self.apply(o, k, c, o2, k2);
+            let callees = self.callees(o, &c.call);
+            let p = &mut self.objects[o].procs[k].procedure;
+            for (class, name, reason) in callees.open {
+                add_not_followed(&mut p.not_followed, c, class, name, reason);
+            }
+            for (o2, k2) in callees.found {
+                if (o2, k2) == (o, k) {
+                    continue;
+                }
+                self.apply(o, k, c, o2, k2);
+                let done = self.objects[o2].procs[k2].summary.is_some();
+                let p = &mut self.objects[o].procs[k];
+                p.followed.push((o2, k2));
+                if !done {
+                    p.unfinished.push((o2, k2));
                 }
             }
         }
@@ -880,6 +1086,44 @@ impl<'w> Engine<'w> {
             }
         }
         st.writes.extend(added);
+    }
+}
+
+/// Adds a call not followed, together with the other calls of its target.
+fn add_not_followed(
+    list: &mut Vec<m::UnfollowedCall>,
+    pending: &PendingCall,
+    class: Option<String>,
+    name: String,
+    reason: m::Unresolved,
+) {
+    let c = &pending.call;
+    let new = m::UnfollowedCall {
+        kind: c.kind,
+        name,
+        receiver: c.receiver.clone().filter(|_| class.is_none()),
+        class,
+        program: c.program.clone(),
+        is_static: c.is_static,
+        reason,
+        statements: vec![pending.step],
+    };
+    let same = list.iter_mut().find(|x| {
+        let names = |x: &m::UnfollowedCall| {
+            [
+                Some(&x.name),
+                x.class.as_ref(),
+                x.program.as_ref(),
+                x.receiver.as_ref(),
+            ]
+            .map(|n| n.map(|n| n.to_ascii_lowercase()))
+        };
+        x.kind == new.kind && x.reason == new.reason && names(x) == names(&new)
+    });
+    match same {
+        Some(x) if x.statements.contains(&pending.step) => {}
+        Some(x) => x.statements.push(pending.step),
+        None => list.push(new),
     }
 }
 
@@ -1342,6 +1586,8 @@ fn build_unit<'a>(
                 bindings: Vec::new(),
                 summary: None,
                 running: false,
+                followed: Vec::new(),
+                unfinished: Vec::new(),
             }
         })
         .collect();
@@ -1429,10 +1675,12 @@ fn build_unit<'a>(
         let Some((k, id)) = locate(&procs, &c.span.start) else {
             continue;
         };
-        let (resolved, deciding) = if c.dynamic {
-            resolve_dynamic(&procs[k].procedure, id, &c, &constants)
+        let (resolved, deciding, unknown) = if c.dynamic {
+            let (resolved, deciding, complete) =
+                resolve_dynamic(&procs[k].procedure, id, &c, &constants);
+            (resolved, deciding, (!complete).then_some(c))
         } else {
-            (vec![c], Vec::new())
+            (vec![c], Vec::new(), None)
         };
         if let Some(whole) = resolved
             .iter()
@@ -1464,6 +1712,15 @@ fn build_unit<'a>(
                 call: c,
                 args,
                 deciding: deciding.clone(),
+            });
+        }
+        // it may run something else too
+        if let Some(call) = unknown {
+            procs[k].calls.push(PendingCall {
+                step: id,
+                call,
+                args: None,
+                deciding: Vec::new(),
             });
         }
     }
@@ -1530,13 +1787,15 @@ const MAX_DYNAMIC: usize = 10;
 
 /// The calls a dynamic call can be: the names its operand has on the way to
 /// the call, from literals assigned to it and from constants; with the
-/// variables deciding which one runs.
+/// variables deciding which one runs, and whether these are all names it can
+/// have.
 fn resolve_dynamic(
     p: &m::Procedure,
     step: u32,
     c: &m::Call,
     constants: &HashMap<String, String>,
-) -> (Vec<m::Call>, Vec<String>) {
+) -> (Vec<m::Call>, Vec<String>, bool) {
+    let complete = std::cell::Cell::new(true);
     let deciding = std::cell::RefCell::new(Vec::<String>::new());
     // `x` of `(x)` at the end of a name, or the name itself
     let inner = |text: &str| -> String {
@@ -1554,7 +1813,9 @@ fn resolve_dynamic(
         if !constants.contains_key(&var) {
             deciding.borrow_mut().push(var.clone());
         }
-        reaching_values(p, step, &var, constants)
+        let (values, all) = reaching_values(p, step, &var, constants);
+        complete.set(complete.get() && all);
+        values
     };
     let mut out: Vec<m::Call> = Vec::new();
     let mut add = |name: String, class: Option<String>| {
@@ -1564,6 +1825,8 @@ fn resolve_dynamic(
             x.name = name;
             x.class = class;
             out.push(x);
+        } else {
+            complete.set(false);
         }
     };
     match c.kind {
@@ -1605,17 +1868,19 @@ fn resolve_dynamic(
         }
         _ => {}
     }
-    (out, deciding.into_inner())
+    let complete = complete.get() && !out.is_empty();
+    (out, deciding.into_inner(), complete)
 }
 
 /// The values `var` can have at `step`: the literals and constants assigned
-/// to it on the way there, and its constant value when it is one.
+/// to it on the way there, and its constant value when it is one; and
+/// whether it can have no other value.
 fn reaching_values(
     p: &m::Procedure,
     step: u32,
     var: &str,
     constants: &HashMap<String, String>,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     let mut defs: HashMap<u32, Vec<String>> = HashMap::new();
     let mut steps: HashMap<u32, &m::Step> = HashMap::new();
     walk(&p.body, &mut |s| {
@@ -1628,18 +1893,21 @@ fn reaching_values(
     let reach = reaching(&p.body, &p.flow, &defs, &uses);
     let mut out: Vec<String> = Vec::new();
     let Some((sources, entry)) = reach.get(&(step, var.to_string())) else {
-        return out;
+        return (out, false);
     };
     let assigned = sources
         .iter()
-        .filter_map(|s| steps.get(s).and_then(|s| assigned_value(s, var, constants)));
-    let constant = entry.then(|| constants.get(var).cloned()).flatten();
+        .map(|s| steps.get(s).and_then(|s| assigned_value(s, var, constants)));
+    let constant = entry.then(|| constants.get(var).cloned());
+    let mut complete = true;
     for v in assigned.chain(constant) {
-        if !out.contains(&v) {
-            out.push(v);
+        match v {
+            Some(v) if !out.contains(&v) => out.push(v),
+            Some(_) => {}
+            None => complete = false,
         }
     }
-    out
+    (out, complete)
 }
 
 /// Dynamic tables of `a` without a constant: the literals assigned to their
@@ -1659,6 +1927,7 @@ fn resolve_tables(
     {
         let var = t.name.trim().to_ascii_lowercase();
         let mut values = reaching_values(p, step, &var, constants)
+            .0
             .into_iter()
             .take(MAX_DYNAMIC);
         let unresolved = t.clone();
@@ -2064,6 +2333,8 @@ fn procedure<'a>(
         body,
         flow,
         effects: Vec::new(),
+        not_followed: Vec::new(),
+        incomplete_through: Vec::new(),
     })
 }
 
@@ -5707,6 +5978,229 @@ ENDCLASS.",
         assert_eq!(
             effect(run, "io_file->mv_written").via[0].name,
             "lif_store~save"
+        );
+    }
+
+    /// Class, name and reason of the calls a procedure did not follow.
+    fn open(p: &m::Procedure) -> Vec<(Option<&str>, &str, m::Unresolved)> {
+        p.not_followed
+            .iter()
+            .map(|c| (c.class.as_deref(), c.name.as_str(), c.reason))
+            .collect()
+    }
+
+    fn through(p: &m::Procedure) -> Vec<&str> {
+        p.incomplete_through
+            .iter()
+            .map(|b| b.name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn calls_not_followed_are_named() {
+        use m::Unresolved as U;
+        let l = logic(
+            "CLASS lcl_plain DEFINITION.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS lcl_plain IMPLEMENTATION.
+  METHOD run.
+    CALL FUNCTION 'ENQUEUE_EZ_ORDER'.
+  ENDMETHOD.
+ENDCLASS.
+FORM all_known.
+  DATA lo TYPE REF TO lcl_plain.
+  CREATE OBJECT lo.
+  lo->run( ).
+ENDFORM.
+FORM outside.
+  DATA lo TYPE REF TO zcl_other.
+  lo->run( ).
+  CALL TRANSACTION 'VA01'.
+  SUBMIT zreport AND RETURN.
+  CALL FUNCTION 'Z_A'.
+  CALL FUNCTION 'Z_A'.
+ENDFORM.
+FORM maybe USING iv_form TYPE string.
+  DATA lv_form TYPE string.
+  lv_form = 'ALL_KNOWN'.
+  IF iv_form IS NOT INITIAL.
+    lv_form = iv_form.
+  ENDIF.
+  PERFORM (lv_form) IN PROGRAM (sy-repid).
+  PERFORM (lv_form).
+ENDFORM.",
+        );
+        // a lock module is known by its lock, and a constructor that is not
+        // written does nothing
+        assert!(open(procedure(&l, "all_known")).is_empty());
+        assert!(procedure(&l, "all_known").incomplete_through.is_empty());
+        let outside = procedure(&l, "outside");
+        assert_eq!(
+            open(outside),
+            [
+                (Some("zcl_other"), "run", U::Depth),
+                (None, "VA01", U::NotLoaded),
+                (None, "ZREPORT", U::Depth),
+                (None, "Z_A", U::Depth),
+            ]
+        );
+        // both calls of a target
+        assert_eq!(outside.not_followed[3].statements.len(), 2);
+        // one of the names is known, another may come from the caller
+        let maybe = procedure(&l, "maybe");
+        assert!(open(maybe).iter().all(|(_, _, why)| *why == U::Dynamic));
+        assert_eq!(maybe.not_followed.len(), 2);
+        assert!(maybe.effects.iter().any(|e| e.name == "lock:EZ_ORDER"));
+    }
+
+    #[test]
+    fn recursion_leaves_effects_incomplete() {
+        let l = logic(
+            "FORM a.
+  DELETE FROM za WHERE id = 1.
+  PERFORM b.
+ENDFORM.
+FORM b.
+  DELETE FROM zb WHERE id = 1.
+  PERFORM a.
+ENDFORM.
+FORM c.
+  PERFORM b.
+ENDFORM.
+FORM self.
+  PERFORM self.
+ENDFORM.",
+        );
+        // a has its own effects and those of b; b was analyzed for a and
+        // does not have those of a, nor does c, which only calls b
+        assert_eq!(procedure(&l, "a").effects.len(), 2);
+        assert!(through(procedure(&l, "a")).is_empty());
+        assert_eq!(through(procedure(&l, "b")), ["a"]);
+        assert_eq!(through(procedure(&l, "c")), ["b"]);
+        assert!(through(procedure(&l, "self")).is_empty());
+    }
+
+    #[test]
+    fn abstract_methods_run_in_the_subclasses() {
+        let source = |subclass: &str| {
+            format!(
+                "CLASS lcl_base DEFINITION ABSTRACT.
+  PUBLIC SECTION.
+    METHODS run.
+    METHODS step ABSTRACT.
+ENDCLASS.
+CLASS lcl_base IMPLEMENTATION.
+  METHOD run.
+    step( ).
+  ENDMETHOD.
+ENDCLASS.
+{subclass}"
+            )
+        };
+        let l = logic(&source(
+            "CLASS lcl_sub DEFINITION INHERITING FROM lcl_base.
+  PUBLIC SECTION.
+    METHODS step REDEFINITION.
+ENDCLASS.
+CLASS lcl_sub IMPLEMENTATION.
+  METHOD step.
+    DELETE FROM zstep WHERE id = 1.
+  ENDMETHOD.
+ENDCLASS.",
+        ));
+        let run = procedure(&l, "run");
+        assert_eq!(
+            effect(run, "ZSTEP").via[0].class.as_deref(),
+            Some("lcl_sub")
+        );
+        assert!(open(run).is_empty());
+        // no subclass at hand
+        let l = logic(&source(""));
+        assert_eq!(
+            open(procedure(&l, "run")),
+            [(Some("lcl_base"), "step", m::Unresolved::Depth)]
+        );
+    }
+
+    #[test]
+    fn calls_beyond_the_depth_are_named() {
+        use abap_source::{MemoryProvider, SourceRef};
+        use m::Unresolved as U;
+        let provider = || {
+            let mut p = MemoryProvider::new();
+            p.insert(
+                SourceRef::program("ZMAIN"),
+                "REPORT zmain.
+FORM main.
+  PERFORM near.
+  CALL FUNCTION 'Z_NOWHERE'.
+ENDFORM.
+FORM near.
+  zcl_one=>run( ).
+ENDFORM.",
+            );
+            p.insert(
+                SourceRef::class("ZCL_ONE"),
+                "CLASS zcl_one DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    CLASS-METHODS run.
+ENDCLASS.
+CLASS zcl_one IMPLEMENTATION.
+  METHOD run.
+    zcl_two=>run( ).
+  ENDMETHOD.
+ENDCLASS.",
+            );
+            p.insert(
+                SourceRef::class("ZCL_TWO"),
+                "CLASS zcl_two DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    CLASS-METHODS run.
+ENDCLASS.
+CLASS zcl_two IMPLEMENTATION.
+  METHOD run.
+    DELETE FROM ztwo WHERE id = 1.
+  ENDMETHOD.
+ENDCLASS.",
+            );
+            Box::new(p)
+        };
+        let at = |depth| Workspace::new(provider()).logic(&SourceRef::program("ZMAIN"), depth);
+
+        let l = at(0);
+        assert_eq!(
+            open(procedure(&l, "near")),
+            [(Some("zcl_one"), "run", U::Depth)]
+        );
+        assert_eq!(through(procedure(&l, "main")), ["near"]);
+        assert_eq!(open(procedure(&l, "main")), [(None, "Z_NOWHERE", U::Depth)]);
+
+        // the gap is in zcl_one now
+        let l = at(1);
+        assert!(open(procedure(&l, "near")).is_empty());
+        assert_eq!(through(procedure(&l, "near")), ["run"]);
+        assert_eq!(
+            open(procedure(&l, "main")),
+            [(None, "Z_NOWHERE", U::Missing)]
+        );
+
+        let l = at(2);
+        let near = procedure(&l, "near");
+        assert_eq!(near.effects[0].name, "ZTWO");
+        assert!(near.not_followed.is_empty() && near.incomplete_through.is_empty());
+
+        // left out by the follow patterns
+        let l = Workspace::new(provider())
+            .with_follow(crate::workspace::Follow {
+                exclude: vec!["ZCL_*".to_string()],
+                ..Default::default()
+            })
+            .logic(&SourceRef::program("ZMAIN"), 2);
+        assert_eq!(
+            open(procedure(&l, "near")),
+            [(Some("zcl_one"), "run", U::NotFollowed)]
         );
     }
 

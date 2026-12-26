@@ -540,6 +540,8 @@ fn unresolved(why: m::Unresolved) -> &'static str {
         U::Limit => "unresolved: limit",
         U::Cancelled => "unresolved: cancelled",
         U::NotLoaded => "unresolved: not loaded",
+        U::Depth => "unresolved: other object",
+        U::TooMany => "unresolved: too many implementations",
     }
 }
 
@@ -568,16 +570,27 @@ pub fn calls(calls: &[m::Call]) -> String {
     calls.iter().map(call).collect()
 }
 
+/// The target of a call, like `zcl_x=>run` or `form(ZPROGRAM)`.
+fn target(
+    kind: m::CallKind,
+    name: &str,
+    class: &Option<String>,
+    program: &Option<String>,
+    is_static: bool,
+) -> String {
+    match (class, kind) {
+        (Some(class), _) => format!("{class}{}{name}", if is_static { "=>" } else { "->" }),
+        (None, m::CallKind::Form) => match program {
+            Some(p) => format!("{name}({p})"),
+            None => name.to_string(),
+        },
+        _ => name.to_string(),
+    }
+}
+
 fn call(c: &m::Call) -> String {
     let from = c.from.as_ref().map(block).unwrap_or_default();
-    let target = match (&c.class, c.kind) {
-        (Some(class), _) => format!("{class}{}{}", if c.is_static { "=>" } else { "->" }, c.name),
-        (None, m::CallKind::Form) => match &c.program {
-            Some(p) => format!("{}({p})", c.name),
-            None => c.name.clone(),
-        },
-        _ => c.name.clone(),
-    };
+    let target = target(c.kind, &c.name, &c.class, &c.program, c.is_static);
     let mut flags = Vec::new();
     if c.dynamic {
         flags.push("dynamic");
@@ -652,6 +665,19 @@ pub fn logic(logic: &m::FileLogic) -> String {
     for p in &logic.procedures {
         procedure(&mut out, p);
     }
+    // a single source has no depth to raise
+    let deeper = logic.object.is_some()
+        && logic
+            .procedures
+            .iter()
+            .flat_map(|p| &p.not_followed)
+            .any(|c| c.reason == m::Unresolved::Depth);
+    if deeper {
+        let _ = writeln!(
+            out,
+            "calls not followed (other object): their effects are found with a greater depth"
+        );
+    }
     if !logic.missing.is_empty() {
         let _ = writeln!(out, "missing: {}", logic.missing.join(", "));
     }
@@ -699,7 +725,11 @@ fn procedure(out: &mut String, p: &m::Procedure) {
         let _ = writeln!(out, "  reads tables: {}", reads.join(", "));
     }
     if p.effects.is_empty() {
-        let _ = writeln!(out, "  no effects");
+        let _ = match p.not_followed.is_empty() && p.incomplete_through.is_empty() {
+            true => writeln!(out, "  no effects"),
+            false => writeln!(out, "  no effects found, but not every call was followed"),
+        };
+        not_followed(out, p, &steps);
         return;
     }
     // one statement often writes several effects: each is listed once,
@@ -734,6 +764,7 @@ fn procedure(out: &mut String, p: &m::Procedure) {
         }
         out.push('\n');
     }
+    not_followed(out, p, &steps);
     writing.sort_by_key(|s| (s.span.start.row, s.span.start.col));
     let _ = writeln!(out, "  statements:");
     for s in writing {
@@ -772,6 +803,50 @@ fn procedure(out: &mut String, p: &m::Procedure) {
             let _ = write!(out, "  when {}", guards.join(" AND "));
         }
         out.push('\n');
+    }
+}
+
+/// The calls whose effects are not among those of the procedure, one line
+/// per reason, and the procedures it calls that have such calls.
+fn not_followed(out: &mut String, p: &m::Procedure, steps: &[&m::Step]) {
+    let mut reasons: Vec<(m::Unresolved, Vec<String>)> = Vec::new();
+    for c in &p.not_followed {
+        let mut text = match (c.kind, &c.receiver) {
+            (m::CallKind::Method, None) => String::new(),
+            (m::CallKind::Method, Some(r)) if !c.name.contains(r.as_str()) => format!("{r}->"),
+            (m::CallKind::Method, Some(_)) => String::new(),
+            (m::CallKind::Constructor, _) => "new ".to_string(),
+            (kind, _) => format!("{kind:?} ").to_ascii_lowercase(),
+        };
+        match (c.kind, &c.class) {
+            (m::CallKind::Constructor, Some(class)) => text.push_str(class),
+            (m::CallKind::Constructor, None) if c.name.eq_ignore_ascii_case("constructor") => {
+                text.push_str("object")
+            }
+            _ => text.push_str(&target(c.kind, &c.name, &c.class, &c.program, c.is_static)),
+        }
+        let mut at: Vec<String> = steps
+            .iter()
+            .filter(|s| c.statements.contains(&s.id))
+            .map(|s| s.span.start.row.to_string())
+            .collect();
+        at.dedup();
+        let _ = write!(text, " at {}", at.join(", "));
+        match reasons.iter_mut().find(|(r, _)| *r == c.reason) {
+            Some((_, list)) => list.push(text),
+            None => reasons.push((c.reason, vec![text])),
+        }
+    }
+    for (reason, calls) in reasons {
+        let why = match reason {
+            m::Unresolved::NotFollowed => "excluded by pattern",
+            _ => unresolved(reason).trim_start_matches("unresolved: "),
+        };
+        let _ = writeln!(out, "  calls not followed ({why}): {}", calls.join("; "));
+    }
+    if !p.incomplete_through.is_empty() {
+        let through: Vec<String> = p.incomplete_through.iter().map(block).collect();
+        let _ = writeln!(out, "  calls not followed in: {}", through.join(", "));
     }
 }
 
@@ -890,6 +965,45 @@ ENDCLASS.
         );
         assert_eq!(shorten("abcdef", 4), "abcd ...");
         assert_eq!(shorten("abcd", 4), "abcd");
+    }
+
+    #[test]
+    fn logic_names_calls_not_followed() {
+        let text = logic(&crate::logic(
+            "FORM a.
+  CALL FUNCTION 'Z_POST'.
+  PERFORM b.
+  PERFORM x IN PROGRAM zother.
+  CALL FUNCTION 'Z_POST'.
+  lo_log->add( ).
+ENDFORM.
+FORM b.
+  PERFORM c.
+ENDFORM.
+FORM c.
+  CALL FUNCTION iv_name.
+ENDFORM.
+FORM d.
+  WRITE 'x'.
+ENDFORM.",
+        ));
+        assert_eq!(
+            text,
+            "form a 1-7
+  no effects found, but not every call was followed
+  calls not followed (other object): function Z_POST at 2, 5; form x(ZOTHER) at 4
+  calls not followed (unknown type): lo_log->add at 6
+  calls not followed in: form b
+form b 8-10
+  no effects found, but not every call was followed
+  calls not followed in: form c
+form c 11-13
+  no effects found, but not every call was followed
+  calls not followed (dynamic): function iv_name at 12
+form d 14-16
+  no effects
+"
+        );
     }
 
     #[test]
