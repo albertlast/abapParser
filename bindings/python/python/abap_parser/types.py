@@ -852,7 +852,7 @@ class Step(_StepRequired, total=False):
     guards: List[Guard]
     """all conditions that hold when the step runs, outermost first"""
     reads: List[DataAccess]
-    """data read, changed operands included"""
+    """data read, changed operands included; each component is an entry, `ls-a` and `ls-b` have the same `name`"""
     tables: List[TableAccess]
     """database tables read or written, also by called procedures"""
     writes: List[DataAccess]
