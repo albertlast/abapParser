@@ -82,7 +82,10 @@ fn cds_entity(text: &str) -> Option<String> {
 
 #[derive(Default)]
 pub(crate) struct Relations {
+    /// the classes whose definition names the interface
     pub implementers: HashMap<String, Vec<String>>,
+    /// the interfaces that include the interface
+    pub including: HashMap<String, Vec<String>>,
     pub subclasses: HashMap<String, Vec<String>>,
     /// CDS entities named otherwise than their data definition: entity to
     /// data definition, upper case
@@ -211,6 +214,28 @@ fn code_of(text: &str) -> String {
         .join(" ")
 }
 
+/// The classes implementing an interface, sorted: those naming it and those
+/// naming an interface that includes it, at any depth.
+pub(crate) fn implementers(
+    interface: &str,
+    naming: impl Fn(&str) -> Vec<String>,
+    including: impl Fn(&str) -> Vec<String>,
+) -> Vec<String> {
+    let mut interfaces = vec![interface.to_ascii_uppercase()];
+    let mut classes = std::collections::BTreeSet::new();
+    let mut at = 0;
+    while let Some(i) = interfaces.get(at).cloned() {
+        classes.extend(naming(&i));
+        for outer in including(&i) {
+            if !interfaces.contains(&outer) {
+                interfaces.push(outer);
+            }
+        }
+        at += 1;
+    }
+    classes.into_iter().collect()
+}
+
 /// The superclass in the definition of a class, upper case.
 pub(crate) fn superclass_of(text: &str, class: &str) -> Option<String> {
     for statement in code_of(text).split('.') {
@@ -330,12 +355,18 @@ impl FsProvider {
                     }
                     continue;
                 }
-                if r.kind != ObjectKind::Clas || r.part.is_some() {
+                if !matches!(r.kind, ObjectKind::Clas | ObjectKind::Intf) || r.part.is_some() {
                     continue;
                 }
                 let Ok(text) = std::fs::read_to_string(path) else {
                     continue;
                 };
+                if r.kind == ObjectKind::Intf {
+                    for i in interfaces_of(&text) {
+                        index.including.entry(i).or_default().push(r.name.clone());
+                    }
+                    continue;
+                }
                 for i in interfaces_of(&text) {
                     index
                         .implementers
@@ -350,6 +381,7 @@ impl FsProvider {
             for classes in index
                 .implementers
                 .values_mut()
+                .chain(index.including.values_mut())
                 .chain(index.subclasses.values_mut())
             {
                 classes.sort();
@@ -586,12 +618,15 @@ impl SourceProvider for FsProvider {
     }
 
     fn implementations(&self, interface: &str) -> Result<Vec<String>> {
-        Ok(self
-            .relations()
-            .implementers
-            .get(&interface.to_ascii_uppercase())
-            .cloned()
-            .unwrap_or_default())
+        let relations = self.relations();
+        let of = |map: &HashMap<String, Vec<String>>, name: &str| {
+            map.get(name).cloned().unwrap_or_default()
+        };
+        Ok(implementers(
+            interface,
+            |i| of(&relations.implementers, i),
+            |i| of(&relations.including, i),
+        ))
     }
 
     fn subclasses(&self, class: &str) -> Result<Vec<String>> {
@@ -748,6 +783,40 @@ mod tests {
         let objects = p.implementations("zif_abapgit_object").unwrap();
         assert!(objects.len() > 50, "{objects:?}");
         assert!(objects.contains(&"ZCL_ABAPGIT_OBJECT_CLAS".to_string()));
+    }
+
+    #[test]
+    fn implementers_through_including_interfaces() {
+        let dir = std::env::temp_dir().join(format!("abap-fs-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in [
+            ("zif_a.intf.abap", "INTERFACE zif_a PUBLIC.\nENDINTERFACE."),
+            // including each other must end
+            (
+                "zif_b.intf.abap",
+                "INTERFACE zif_b PUBLIC.\n  INTERFACES: zif_a, zif_c.\nENDINTERFACE.",
+            ),
+            (
+                "zif_c.intf.abap",
+                "INTERFACE zif_c PUBLIC.\n  INTERFACES zif_b.\nENDINTERFACE.",
+            ),
+            (
+                "zcl_a.clas.abap",
+                "CLASS zcl_a DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_a.\nENDCLASS.",
+            ),
+            (
+                "zcl_c.clas.abap",
+                "CLASS zcl_c DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    INTERFACES zif_c.\nENDCLASS.",
+            ),
+        ] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        let p = FsProvider::new(vec![dir.clone()]).unwrap();
+        assert_eq!(p.implementations("zif_a").unwrap(), ["ZCL_A", "ZCL_C"]);
+        assert_eq!(p.implementations("ZIF_B").unwrap(), ["ZCL_C"]);
+        assert!(p.implementations("ZIF_NONE").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

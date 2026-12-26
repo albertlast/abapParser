@@ -397,7 +397,7 @@ abap logic FUGR:ZORDERS --src ./src --depth 2
 Not covered yet:
 
 - Dynamic names computed at runtime, e.g. by concatenation or read from a table, are not followed.
-- Implementations of global interfaces and subclasses of global classes come from the source folders, or from an SAP system through ADT: from the class relations (table SEOMETAREL) read through the data preview, or through the `query` function of the host. Where that is not allowed, implementations come from the where-used list, whose index may be incomplete for SAP standard code, and subclasses are not found.
+- Implementations of global interfaces and subclasses of global classes come from the source folders, or from an SAP system through ADT: from the class relations (table SEOMETAREL) read through the data preview, following interfaces that include the interface, or through the `query` function of the host. Where that is not allowed, implementations come from the where-used list, whose index may be incomplete for SAP standard code, and subclasses are not found.
 - A field symbol or reference stored in a structure, table or attribute is not followed.
 
 ### Database access and logic together

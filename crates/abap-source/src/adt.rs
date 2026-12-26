@@ -8,9 +8,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 
 use crate::cache::{completeness, mark_incomplete};
-use crate::tables::{
-    self, first_column, group_program, is_name, HookSource, Query, Relation, Rows,
-};
+use crate::tables::{self, first_column, group_program, is_name, HookSource, Query, Rows};
 use crate::{
     Badi, ClassPart, Hook, ObjectKind, Result, Source, SourceError, SourceProvider, SourceRef,
 };
@@ -719,17 +717,11 @@ impl AdtProvider {
         Ok(classes)
     }
 
-    /// Classes implementing an interface directly, from the class relations
-    /// through the data preview; `None` when the system has no data preview.
+    /// Classes implementing an interface, also through an interface that
+    /// includes it, from the class relations (SEOMETAREL) through the data
+    /// preview; `None` when the system has no data preview.
     pub fn implementing_classes(&self, interface: &str) -> Result<Option<Vec<String>>> {
-        self.related_classes(interface, Relation::Implements)
-    }
-
-    /// Classes with a relation to `name` in the class relations (SEOMETAREL)
-    /// read through the data preview; `None` when the system has no data
-    /// preview.
-    fn related_classes(&self, name: &str, relation: Relation) -> Result<Option<Vec<String>>> {
-        tables::related_classes(&|l, q| self.query(l, q), name, relation)
+        tables::implementing_classes(&|l, q| self.query(l, q), interface)
     }
 
     /// Rows of a query on one table through the data preview, free-form
@@ -1211,7 +1203,7 @@ impl SourceProvider for AdtProvider {
         let (classes, complete) = completeness(|| {
             self.or_note(
                 "class relations",
-                self.related_classes(&key, Relation::Inherits),
+                tables::subclasses(&|l, q| self.query(l, q), &key),
             )
         });
         let classes = classes?.unwrap_or_default();

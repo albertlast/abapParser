@@ -439,8 +439,8 @@ pub trait SourceProvider: Send + Sync {
         Ok(None)
     }
 
-    /// Global classes implementing an interface, upper case, when the
-    /// provider can list them. May name more classes, e.g. an SAP system
+    /// Global classes implementing an interface, also through an interface
+    /// that includes it, upper case, when the provider can list them. May name more classes, e.g. an SAP system
     /// answers with its where-used list; callers check the class sources.
     fn implementations(&self, _interface: &str) -> Result<Vec<String>> {
         Ok(Vec::new())
@@ -727,12 +727,14 @@ impl MemoryProvider {
 
     /// Global classes whose main source matches, sorted.
     fn classes(&self, matches: impl Fn(&str, &str) -> bool) -> Vec<String> {
+        self.objects(ObjectKind::Clas, matches)
+    }
+
+    fn objects(&self, kind: ObjectKind, matches: impl Fn(&str, &str) -> bool) -> Vec<String> {
         let mut out: Vec<String> = self
             .sources
             .iter()
-            .filter(|(r, text)| {
-                r.kind == ObjectKind::Clas && r.part.is_none() && matches(text, &r.name)
-            })
+            .filter(|(r, text)| r.kind == kind && r.part.is_none() && matches(text, &r.name))
             .map(|(r, _)| r.name.clone())
             .collect();
         out.sort();
@@ -759,8 +761,18 @@ impl SourceProvider for MemoryProvider {
     }
 
     fn implementations(&self, interface: &str) -> Result<Vec<String>> {
-        Ok(self
-            .classes(|text, _| fs::interfaces_of(text).contains(&interface.to_ascii_uppercase())))
+        let naming = |kind| {
+            move |i: &str| {
+                self.objects(kind, |text, _| {
+                    fs::interfaces_of(text).iter().any(|x| x == i)
+                })
+            }
+        };
+        Ok(fs::implementers(
+            interface,
+            naming(ObjectKind::Clas),
+            naming(ObjectKind::Intf),
+        ))
     }
 
     fn subclasses(&self, class: &str) -> Result<Vec<String>> {

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use crate::cache::{completeness, mark_incomplete};
-use crate::tables::{self, HookSource, Query, Relation, Rows};
+use crate::tables::{self, HookSource, Query, Rows};
 use crate::{Badi, Hook, ObjectKind, Result, Source, SourceError, SourceProvider, SourceRef};
 
 /// The function of [`FnProvider`]: the source of an object, `None` when
@@ -197,17 +197,11 @@ impl SourceProvider for FnProvider {
     }
 
     fn implementations(&self, interface: &str) -> Result<Vec<String>> {
-        Ok(
-            tables::related_classes(&|l, q| self.select(l, q), interface, Relation::Implements)?
-                .unwrap_or_default(),
-        )
+        Ok(tables::implementing_classes(&|l, q| self.select(l, q), interface)?.unwrap_or_default())
     }
 
     fn subclasses(&self, class: &str) -> Result<Vec<String>> {
-        Ok(
-            tables::related_classes(&|l, q| self.select(l, q), class, Relation::Inherits)?
-                .unwrap_or_default(),
-        )
+        Ok(tables::subclasses(&|l, q| self.select(l, q), class)?.unwrap_or_default())
     }
 
     fn data_definition(&self, entity: &str) -> Result<Option<String>> {
@@ -302,7 +296,14 @@ mod tests {
                 assert_eq!(value("IMP_NAME"), ["ZIMP_ON", "ZIMP_OFF"]);
                 vec![vec!["ZIMP_ON"]]
             }
-            "SEOMETAREL" if value("RELTYPE") == ["1"] => vec![vec!["ZCL_B"], vec!["ZCL_A"]],
+            "SEOMETAREL" if value("REFCLSNAME") == ["ZIF_X"] => {
+                assert_eq!(value("RELTYPE"), ["0", "1"]);
+                vec![vec!["ZCL_B", "1"], vec!["ZIF_XX", "0"], vec!["ZCL_A", "1"]]
+            }
+            // includes ZIF_X, and they each other
+            "SEOMETAREL" if value("REFCLSNAME") == ["ZIF_XX"] => {
+                vec![vec!["ZCL_C", "1"], vec!["ZCL_A", "1"], vec!["ZIF_X", "0"]]
+            }
             "SEOMETAREL" => vec![vec!["ZCL_SUB"]],
             "TFDIR" => vec![vec!["Z_FM", "SAPLZGRP"]],
             "ENHINCINX" => vec![
@@ -343,7 +344,10 @@ mod tests {
         assert_eq!(c.fallback.as_deref(), Some("ZCL_EXIT_DEF"));
         // active ones only, and those of the BAdI it was migrated to
         assert_eq!(c.implementations, ["ZCL_NEW", "ZCL_ON"]);
-        assert_eq!(p.implementations("zif_x").unwrap(), ["ZCL_A", "ZCL_B"]);
+        assert_eq!(
+            p.implementations("zif_x").unwrap(),
+            ["ZCL_A", "ZCL_B", "ZCL_C"]
+        );
         assert_eq!(p.subclasses("ZCL_BASE").unwrap(), ["ZCL_SUB"]);
         assert_eq!(p.function_group("z_fm").unwrap().as_deref(), Some("ZGRP"));
         assert_eq!(p.function_group("Z_UNKNOWN").unwrap(), None);
