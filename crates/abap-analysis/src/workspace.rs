@@ -2006,11 +2006,13 @@ impl Workspace {
             Some((i, mth)) => (Some(i.to_string()), mth.to_string()),
             None => (None, method.to_string()),
         };
-        interfaces
-            .iter()
-            .filter(|i| intf.as_deref().is_none_or(|x| x.eq_ignore_ascii_case(i)))
-            .any(|i| self.method_exists(i, &meth, false, level + 1))
-            || superclass.is_some_and(|sc| self.method_exists(&sc, method, constructor, level + 1))
+        interfaces.iter().any(|i| match &intf {
+            // of an interface included in this one, `METHOD zif_inner~run`
+            Some(x) if !x.eq_ignore_ascii_case(i) => {
+                self.method_exists(i, method, false, level + 1)
+            }
+            _ => self.method_exists(i, &meth, false, level + 1),
+        }) || superclass.is_some_and(|sc| self.method_exists(&sc, method, constructor, level + 1))
     }
 }
 

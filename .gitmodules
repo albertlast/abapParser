@@ -69,3 +69,19 @@
 	path = tests/corpus/open-abap-gui
 	url = https://github.com/open-abap/open-abap-gui.git
 	shallow = true
+[submodule "tests/corpus/abap-openapi"]
+	path = tests/corpus/abap-openapi
+	url = https://github.com/abap-openapi/abap-openapi.git
+	shallow = true
+[submodule "tests/corpus/smart-debugger"]
+	path = tests/corpus/smart-debugger
+	url = https://github.com/ysichov/Smart-Debugger.git
+	shallow = true
+[submodule "tests/corpus/open-abap-core"]
+	path = tests/corpus/open-abap-core
+	url = https://github.com/open-abap/open-abap-core.git
+	shallow = true
+[submodule "tests/corpus/abap-to-json"]
+	path = tests/corpus/abap-to-json
+	url = https://github.com/SAP/abap-to-json.git
+	shallow = true

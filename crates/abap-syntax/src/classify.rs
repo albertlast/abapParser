@@ -98,10 +98,21 @@ pub(crate) fn classify(body: &[&Token]) -> StatementKind {
 
 const ASSIGNMENT_OPS: &[&str] = &["=", "?=", "+=", "-=", "*=", "/=", "&&="];
 
+/// `NEW zcl( )->...` and `CAST zcl( ref )->...`, not a data object with that
+/// name: `new = 1`, `cast->run( )`.
+fn starts_with_constructor(body: &[&Token]) -> bool {
+    (body[0].is("CAST") || body[0].is("NEW"))
+        && body.get(1).is_some_and(|t| {
+            t.kind == TokenKind::Identifier
+                && t.ws_before
+                && !ASSIGNMENT_OPS.contains(&t.text.as_str())
+        })
+}
+
 /// `target = expression`, the target being one connected chain of tokens
 /// (`ls_a-b`, `lo->attr`, `<fs>`, `DATA(x)`, `lt_tab[ 1 ]-f`).
 fn is_move(body: &[&Token]) -> bool {
-    let start = usize::from(body.len() > 1 && (body[0].is("CAST") || body[0].is("NEW")));
+    let start = usize::from(starts_with_constructor(body));
     let mut depth = 0u32;
     for (i, t) in body.iter().enumerate().skip(start) {
         let closing = matches!(t.kind, TokenKind::ParenRight | TokenKind::BracketRight);
@@ -125,11 +136,7 @@ fn is_move(body: &[&Token]) -> bool {
 /// Functional method call statement: `meth( )`, `lo->a( )->b( x )`,
 /// `zcl=>m( )`, `NEW zcl( )->run( )`, `CAST zcl( ref )->run( )`.
 fn is_call_chain(body: &[&Token]) -> bool {
-    let start = if (body[0].is("NEW") || body[0].is("CAST")) && body.len() > 1 {
-        1
-    } else {
-        0
-    };
+    let start = usize::from(starts_with_constructor(body));
     if body[start].kind != TokenKind::Identifier {
         return false;
     }

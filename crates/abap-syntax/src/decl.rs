@@ -556,7 +556,12 @@ pub fn variable(file: &File, s: &Statement) -> Option<Variable> {
 
 /// A parameter list after IMPORTING, EXPORTING, USING, ...
 fn parameters(c: &mut Cursor, direction: Direction, out: &mut Vec<Parameter>) {
-    while !c.done() && !is_stop(c, PARAM_SECTIONS) {
+    // a parameter may be named like a section, `IMPORTING changing TYPE i`
+    let typed = |c: &Cursor| {
+        c.word_at(1)
+            .is_some_and(|(w, _)| matches!(w.as_str(), "TYPE" | "LIKE"))
+    };
+    while !c.done() && (!is_stop(c, PARAM_SECTIONS) || typed(c)) {
         let mut by_value = false;
         let name = if (c.at("VALUE") || c.at("REFERENCE"))
             && c.token(1)
@@ -1141,6 +1146,30 @@ mod tests {
         );
         assert_eq!(vs[4].name, "e");
         assert!(vs[4].typing.is_none());
+    }
+
+    /// A parameter may be named like a section.
+    #[test]
+    fn parameters_named_like_sections() {
+        let f = parse(
+            "METHODS returning IMPORTING exporting TYPE i changing LIKE x OPTIONAL CHANGING importing TYPE i RETURNING VALUE(r) TYPE i.",
+        );
+        let m = method_def(&f, first(&f, StatementKind::MethodDef)).unwrap();
+        assert_eq!(m.name, "returning");
+        let names: Vec<_> = m
+            .parameters
+            .iter()
+            .map(|p| (p.name.as_str(), p.direction, p.optional))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("exporting", Direction::Importing, false),
+                ("changing", Direction::Importing, true),
+                ("importing", Direction::Changing, false),
+                ("r", Direction::Returning, false),
+            ]
+        );
     }
 
     #[test]

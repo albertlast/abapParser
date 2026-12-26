@@ -769,9 +769,9 @@ mod tests {
             .to_ascii_uppercase()
             .contains("CLASS ZCL_ABAPGIT_APACK_MIGRATION"));
         let fms = p.function_modules("ZABAPGIT_PARALLEL").unwrap();
-        assert!(fms.contains(&"Z_ABAPGIT_SERIALIZE_PARALLEL".to_string()));
+        assert!(fms.contains(&"Z_ABAPGIT_SERIALIZE_PACKAGE".to_string()));
         assert_eq!(
-            p.function_group("z_abapgit_serialize_parallel")
+            p.function_group("z_abapgit_serialize_package")
                 .unwrap()
                 .as_deref(),
             Some("ZABAPGIT_PARALLEL")

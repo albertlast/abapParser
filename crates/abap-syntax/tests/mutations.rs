@@ -28,8 +28,9 @@ const MIN_REJECTED_PERCENT: f64 = 100.0;
 /// 211, an unknown name first for the rest, and the same constructs with
 /// declared names as syntax errors. One more of the strict mode of ABAP SQL,
 /// `INTO TABLE DATA(x)` without `@` in a SELECT with commas: a syntax error
-/// on the SAP trial too ("Inline declarations must be escaped").
-const MAX_REPORTED: usize = 369;
+/// on the SAP trial too ("Inline declarations must be escaped"). With the
+/// corpora of 2026-12-26 another 72 of the same constructs; SAP accepted none.
+const MAX_REPORTED: usize = 372;
 
 #[derive(Deserialize)]
 struct Mutant {

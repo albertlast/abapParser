@@ -494,12 +494,6 @@ const KEYWORDS: &[(&[K], &str, Release, &str)] = &[
     ),
     (&[K::Convert], "UTCLONG", Release::V754, "UTCLONG"),
     (
-        &[K::Type, K::Data, K::FieldSymbol, K::MethodDef, K::Form],
-        "TYPE ANY STRUCTURE",
-        Release::V816,
-        "TYPE ANY STRUCTURE",
-    ),
-    (
         &[K::DeleteDatabase],
         "ORDER BY",
         Release::V751,
@@ -607,6 +601,16 @@ impl<'a> Scan<'a> {
                             | "KEY"
                     )
             })
+    }
+
+    /// Whether the token is right inside `( SELECT ... )`.
+    fn in_subquery(&self, i: usize) -> bool {
+        let depth = self.depth[i];
+        depth > 0
+            && (0..i)
+                .rev()
+                .find(|&k| self.depth[k] < depth)
+                .is_some_and(|open| self.word(open + 1) == "SELECT")
     }
 
     /// `LINES OF itab ... STEP n`: the addition, not a data object `step`.
@@ -944,6 +948,18 @@ impl<'a> Scan<'a> {
                 self.need(*release, construct);
             }
         }
+        // not `TYPE any structure TYPE i`, a parameter named structure
+        if matches!(
+            self.kind,
+            K::Type | K::Data | K::FieldSymbol | K::MethodDef | K::Form
+        ) && (1..self.w.len()).any(|i| {
+            self.word(i - 1) == "TYPE"
+                && self.word(i) == "ANY"
+                && self.word(i + 1) == "STRUCTURE"
+                && !matches!(self.word(i + 2), "TYPE" | "LIKE")
+        }) {
+            self.need(Release::V816, "TYPE ANY STRUCTURE");
+        }
         if self.find_seq("IS INSTANCE OF").is_some()
             || self.find_seq("IS NOT INSTANCE OF").is_some()
         {
@@ -1010,15 +1026,16 @@ impl<'a> Scan<'a> {
             return;
         }
         for (start, base) in [
-            ("TABLE FOR", Release::V753),
-            ("STRUCTURE FOR", Release::V754),
-            ("RESPONSE FOR", Release::V754),
-            ("REQUEST FOR", Release::V755),
+            // after TYPE: a method may be named so, `METHODS table FOR TESTING`
+            ("TYPE TABLE FOR", Release::V753),
+            ("TYPE STRUCTURE FOR", Release::V754),
+            ("TYPE RESPONSE FOR", Release::V754),
+            ("TYPE REQUEST FOR", Release::V755),
         ] {
             let Some(at) = self.find_seq(start) else {
                 continue;
             };
-            let after = at + 2;
+            let after = at + 3;
             let mut release = base;
             for (words, r) in DERIVED {
                 let matches = words
@@ -1167,6 +1184,11 @@ impl<'a> Scan<'a> {
                     self.need(Release::V754, "hierarchy aggregate navigator")
                 }
                 "OFFSET" => self.need(Release::V751, "OFFSET"),
+                // `abennews-752-open_sql` "ORDER BY and UP TO, OFFSET in
+                // Subquery", common table expressions too
+                "ORDER" if self.word(i + 1) == "BY" && self.in_subquery(i) => {
+                    self.need(Release::V752, "ORDER BY in a subquery")
+                }
                 "OVER" if self.word(i + 1) == "(" => self.need(Release::V754, "window expression"),
                 "FIRST_VALUE" | "LAST_VALUE" | "NTILE" if self.word(i + 1) == "(" => {
                     self.need(Release::V755, "window function of 7.55")
@@ -1635,6 +1657,41 @@ fn constructor_name(keyword: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn order_by_in_subqueries() {
+        for code in [
+            "INSERT t FROM ( SELECT * FROM u ORDER BY a UP TO 5 ROWS ).",
+            "SELECT a FROM t WHERE b IN ( SELECT b FROM u ORDER BY b ) INTO TABLE @x.",
+            "WITH +a AS ( SELECT b FROM u ORDER BY b UP TO 5 ROWS ) SELECT b FROM +a INTO TABLE @x.",
+        ] {
+            assert_eq!(need(code), Some((Release::V752, "ORDER BY in a subquery")), "{code}");
+        }
+        // a window function is no subquery
+        let window = "SELECT SUM( a ) OVER( ORDER BY b ) AS s FROM t ORDER BY s INTO TABLE @x.";
+        assert_ne!(need(window).map(|n| n.1), Some("ORDER BY in a subquery"));
+    }
+
+    /// Methods and parameters named like the types.
+    #[test]
+    fn names_like_types_are_not_dated() {
+        for old in [
+            "METHODS structure FOR TESTING.",
+            "METHODS table FOR TESTING RAISING cx_static_check.",
+            "METHODS m IMPORTING table TYPE any structure TYPE any.",
+        ] {
+            assert_eq!(need(old), None, "{old}");
+        }
+        for (new, construct) in [
+            ("DATA t TYPE TABLE FOR CREATE zi_x.", "RAP derived type"),
+            (
+                "METHODS m IMPORTING s TYPE ANY STRUCTURE.",
+                "TYPE ANY STRUCTURE",
+            ),
+        ] {
+            assert_eq!(need(new).map(|n| n.1), Some(construct), "{new}");
+        }
+    }
 
     /// Data objects and components named like the additions need no release.
     #[test]
