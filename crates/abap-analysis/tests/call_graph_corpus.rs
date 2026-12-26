@@ -13,7 +13,7 @@ use abap_model as m;
 
 /// Baselines over all corpora, in percent; raise when improving. The HR
 /// corpora call many SAP standard classes that are not in the sources.
-const MIN_TYPED: f64 = 96.9;
+const MIN_TYPED: f64 = 98.0;
 const MIN_RESOLVED_IN_CORPUS: f64 = 99.9;
 /// Screens called and dialog modules called by flow logic, found in the
 /// program.
@@ -33,7 +33,7 @@ fn corpus_call_graphs() {
     for dir in list
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !l.is_empty() && !l.starts_with(['#', '!']))
     {
         // a corpus may be several folders read together
         let paths: Vec<_> = dir.split_whitespace().map(|d| root.join(d)).collect();

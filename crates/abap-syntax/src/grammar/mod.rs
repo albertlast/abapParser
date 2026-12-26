@@ -436,6 +436,12 @@ mod tests {
             "s = |{ a PAD = '0'}, { `b`}|.",
             "SUBMIT z WITH s IN gt AND RETURN.",
             // the syntax check of the SAP trial 2025 (2026-12-26)
+            "INSERT t FROM ( SELECT * FROM u ORDER BY a UP TO 5 ROWS ).",
+            "MODIFY t FROM ( SELECT * FROM u ORDER BY a UP TO 5 ROWS OFFSET 2 ).",
+            "OPEN CURSOR @c FOR SELECT a FROM t ORDER BY a UP TO 5 ROWS.",
+            "SELECT a FROM t WHERE b IN ( SELECT b FROM u ORDER BY b ) INTO TABLE @x.",
+            "SELECT a FROM t WHERE b = ( SELECT b FROM u ORDER BY b UP TO 1 ROWS ) INTO TABLE @x.",
+            "SELECT a FROM t WHERE EXISTS ( SELECT b FROM u GROUP BY b ORDER BY b UP TO 1 ROWS OFFSET 1 ) INTO TABLE @x.",
             "APPEND LINES OF a STEP 2 FROM 1 TO 9 TO b.",
             "APPEND LINES OF a TO 9 FROM 1 TO b.",
             "APPEND LINES OF a USING KEY k FROM 1 STEP 2 TO b.",
@@ -483,6 +489,11 @@ mod tests {
             "t = CORRESPONDING #( t FROM w USING a = b DISCARDING DUPLICATES ).",
             // sel IN takes a table, no expression
             "SUBMIT z WITH s IN VALUE #( ( sign = 'I' ) ) AND RETURN.",
+            // rows of a subquery only after ORDER BY, the offset after UP TO
+            "SELECT a FROM t WHERE b IN ( SELECT b FROM u UP TO 5 ROWS ) INTO TABLE @x.",
+            "SELECT a FROM t WHERE b IN ( SELECT b FROM u ORDER BY b OFFSET 1 ) INTO TABLE @x.",
+            "INSERT t FROM ( SELECT * FROM u WHERE a = 1 UP TO 5 ROWS ).",
+            "INSERT t FROM ( SELECT * FROM u ORDER BY a OFFSET 2 ).",
             // the target before WHERE, which is last
             "READ TABLE itab WHERE a = 1 INTO wa.",
             "READ TABLE itab WHERE a = 1 TRANSPORTING NO FIELDS.",

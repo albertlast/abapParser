@@ -132,10 +132,13 @@ function sqlInfo(s) {
   };
 }
 
+// ends of the names of files left out, see tests/corpus/corpora.txt
+const leftOut = [];
+
 function* walk(p) {
   const stat = fs.statSync(p);
   if (stat.isFile()) {
-    if (p.endsWith(".abap")) {
+    if (p.endsWith(".abap") && !leftOut.some((end) => p.endsWith(end))) {
       yield p;
     }
     return;
@@ -459,13 +462,15 @@ function mutations(outFile, inputs) {
 // the corpora, each a list of folders read together
 function inputList(inputs) {
   if (inputs[0] === "--list") {
-    // one corpus per line, its folders separated by blanks, # comments
-    return fs
+    // one corpus per line, its folders separated by blanks, # comments,
+    // ! files left out
+    const lines = fs
       .readFileSync(inputs[1], "utf8")
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => l !== "" && !l.startsWith("#"))
-      .map((l) => l.split(/\s+/));
+      .filter((l) => l !== "" && !l.startsWith("#"));
+    leftOut.push(...lines.filter((l) => l.startsWith("!")).map((l) => l.slice(1)));
+    return lines.filter((l) => !l.startsWith("!")).map((l) => l.split(/\s+/));
   }
   return inputs.map((i) => [i]);
 }

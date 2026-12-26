@@ -60,7 +60,7 @@ pub fn sibling_macros(path: &std::path::Path) -> Vec<abap_syntax::MacroDef> {
 }
 
 /// The ABAP files of the corpora of tests/corpus/corpora.txt that are
-/// checked out, sorted.
+/// checked out, without those it leaves out, sorted.
 pub fn corpus_files() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -81,12 +81,20 @@ pub fn corpus_files() -> Vec<PathBuf> {
     for line in list
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !l.is_empty() && !l.starts_with(['#', '!']))
     {
         for dir in line.split_whitespace() {
             walk(&root.join(dir), &mut out);
         }
     }
+    let left_out: Vec<&str> = list
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix('!'))
+        .collect();
+    out.retain(|p| {
+        let name = p.to_string_lossy();
+        !left_out.iter().any(|end| name.ends_with(end))
+    });
     out.sort();
     out
 }

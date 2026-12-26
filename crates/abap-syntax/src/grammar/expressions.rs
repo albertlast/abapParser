@@ -1978,7 +1978,10 @@ fn form_param_type() -> Rule {
                     )),
                     opt_prio(seq!("WITH", fail()))
                 ),
-                ver("8.16", seq!("ANY", "STRUCTURE")),
+                ver(
+                    "8.16",
+                    seq!("ANY", "STRUCTURE", stop_before_any(&["TYPE", "LIKE"]))
+                ),
                 seq!(alt!("TABLE", "RANGE"), "OF", fail()),
                 seq!(
                     opt_prio(alt!("REF TO", "LINE OF")),
@@ -2356,6 +2359,8 @@ fn method_def_changing() -> Rule {
                     "TYPE",
                     "ANY",
                     "STRUCTURE",
+                    // not a parameter named structure
+                    stop_before_any(&["TYPE", "LIKE"]),
                     opt_prio("OPTIONAL")
                 )
             ),
@@ -2396,6 +2401,8 @@ fn method_def_importing() -> Rule {
                     "TYPE",
                     "ANY",
                     "STRUCTURE",
+                    // not a parameter named structure
+                    stop_before_any(&["TYPE", "LIKE"]),
                     opt_prio("OPTIONAL")
                 )
             ),
@@ -2737,6 +2744,16 @@ fn sql_after_into_table() -> Rule {
     )
 }
 
+/// `UP TO n ROWS [OFFSET o]` after ORDER BY.
+fn rows_after_order() -> Rule {
+    seq!(E::SQLUpTo, opt_prio(ver("7.51", E::SQLOffset)))
+}
+
+/// ORDER BY in a subquery: SAP `abennews-752-open_sql`.
+fn subquery_order() -> Rule {
+    ver("7.52", seq!(E::SQLOrderBy, opt_prio(rows_after_order())))
+}
+
 fn select() -> Rule {
     seq!(
         "SELECT",
@@ -3022,7 +3039,7 @@ fn select() -> Rule {
                                     opt_prio(E::SQLForAllEntries),
                                     opt_prio(seq!("WHERE", E::SQLCond)),
                                     seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
-                                    opt_prio(E::SQLOrderBy),
+                                    opt_prio(seq!(E::SQLOrderBy, opt_prio(rows_after_order()))),
                                     seq!(
                                         opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
                                         opt_prio(E::SQLHints),
@@ -3958,6 +3975,7 @@ fn sql_compare() -> Rule {
                                     opt_prio(E::SQLForAllEntries),
                                     opt_prio(seq!("WHERE", E::SQLCond)),
                                     seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
+                                    opt_prio(subquery_order()),
                                     seq!(
                                         opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
                                         opt_prio(E::SQLHints),
@@ -4168,6 +4186,7 @@ fn sql_compare() -> Rule {
                                                             opt_prio(E::SQLGroupBy),
                                                             opt_prio(E::SQLHaving)
                                                         ),
+                                                        opt_prio(subquery_order()),
                                                         seq!(
                                                             opt_prio(not_in(
                                                                 Lang::KeyUser,
@@ -8333,6 +8352,7 @@ fn sql_in() -> Rule {
                                 opt_prio(E::SQLForAllEntries),
                                 opt_prio(seq!("WHERE", E::SQLCond)),
                                 seq!(opt_prio(E::SQLGroupBy), opt_prio(E::SQLHaving)),
+                                opt_prio(subquery_order()),
                                 seq!(
                                     opt_prio(not_in(Lang::KeyUser, E::DatabaseConnection)),
                                     opt_prio(E::SQLHints),

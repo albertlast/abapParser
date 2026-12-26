@@ -56,7 +56,9 @@ const READ_AS_OLDER: [&str; 7] = [
 
 /// Constructs dated by SAP's ABAP release news where abaplint gives another
 /// release: `INTO @DATA(x)` came with 7.40 SP08, not SP05, for example.
-const RELEASE_NEWS: [&str; 39] = [
+const RELEASE_NEWS: [&str; 40] = [
+    // `abennews-752-open_sql` "ORDER BY and UP TO, OFFSET in Subquery"
+    "ORDER BY in a subquery",
     "inline declaration in SQL",
     "inline declaration for OPEN CURSOR",
     "path expression",

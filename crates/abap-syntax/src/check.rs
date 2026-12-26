@@ -518,6 +518,16 @@ impl<'a> Check<'a> {
         if into.len() > 1 {
             return error(into[1], "INTO twice");
         }
+        // after ORDER BY only in subqueries and in OPEN CURSOR, else after INTO
+        if let (Some(&order), Some(&into)) = (self.top("ORDER").first(), into.first()) {
+            let up = self
+                .top("UP")
+                .into_iter()
+                .find(|&u| self.word(u + 1) == "TO");
+            if let Some(up) = up.filter(|&up| order < up && up < into) {
+                return error(up, "UP TO between ORDER BY and INTO");
+            }
+        }
         if let Some(&size) = self.top("PACKAGE").first() {
             // INTO TABLE, INTO CORRESPONDING FIELDS OF TABLE, before or after
             let table = into
@@ -761,10 +771,13 @@ impl<'a> Check<'a> {
             "RAISING",
             "EXCEPTIONS",
         ];
+        // methods and parameters may be named like a section
+        let name = if self.word(1) == "-" { 3 } else { 1 };
+        let named = |i: usize| i <= name || matches!(self.word(i + 1), "TYPE" | "LIKE");
         let mut last = 0;
         let mut first_section = None;
         for i in 0..self.w.len() {
-            if self.depth[i] != 0 {
+            if self.depth[i] != 0 || named(i) {
                 continue;
             }
             let Some(rank) = ORDER.iter().position(|o| *o == self.word(i)) else {
@@ -793,10 +806,12 @@ impl<'a> Check<'a> {
                 && self.word(i) == "ANY"
                 && self.word(i + 1) == "STRUCTURE"
                 && self.word(i - 1) == "TYPE"
+                // a parameter named structure
+                && !matches!(self.word(i + 2), "TYPE" | "LIKE")
             {
                 let section = (0..i)
                     .rev()
-                    .find(|&k| self.depth[k] == 0 && ORDER.contains(&self.word(k)))
+                    .find(|&k| self.depth[k] == 0 && !named(k) && ORDER.contains(&self.word(k)))
                     .map(|k| self.word(k));
                 if matches!(section, Some("EXPORTING" | "RETURNING")) {
                     return error(i, "TYPE ANY STRUCTURE only for IMPORTING and CHANGING");
@@ -1705,6 +1720,62 @@ mod tests {
             "DELETE a FROM step WHERE c = 1.",
             "DELETE a WHERE step = 0.",
             "LOOP AT a INTO step WHERE step = 2.",
+        ] {
+            assert_eq!(check(ok), None, "{ok}");
+        }
+    }
+
+    /// Data objects named like the constructor operators.
+    #[test]
+    fn data_objects_named_new_and_cast() {
+        for (code, kind) in [
+            ("new = abap_true.", K::Move),
+            ("cast ?= lo_x.", K::Move),
+            ("new += 1.", K::Move),
+            ("new &&= `a`.", K::Move),
+            ("new = cast = 1.", K::Move),
+            ("new->run( ).", K::Call),
+            ("cast->run( )->stop( ).", K::Call),
+            ("NEW zcl( )->run( ).", K::Call),
+            ("CAST zcl( lo )->run( ).", K::Call),
+            ("NEW zcl( )->attr = 1.", K::Move),
+            ("CAST zcl( lo )->attr = 1.", K::Move),
+        ] {
+            assert_eq!(crate::parse(code).statements[0].kind, kind, "{code}");
+            assert_eq!(check(code), None, "{code}");
+        }
+    }
+
+    /// Methods and parameters named like a section of METHODS, as the syntax
+    /// check of the SAP trial 2025 takes them.
+    #[test]
+    fn methods_and_parameters_named_like_sections() {
+        for ok in [
+            "METHODS returning IMPORTING a TYPE i RETURNING VALUE(r) TYPE i.",
+            "METHODS exceptions IMPORTING a TYPE i.",
+            "CLASS-METHODS exporting IMPORTING a TYPE i EXPORTING b TYPE i.",
+            "METHODS m IMPORTING returning TYPE i changing TYPE i OPTIONAL.",
+            "METHODS m IMPORTING exporting LIKE x EXPORTING importing TYPE i.",
+            "METHODS m IMPORTING table TYPE any structure TYPE any RETURNING VALUE(r) TYPE i.",
+            "METHODS m EXPORTING line TYPE any structure TYPE any.",
+        ] {
+            assert_eq!(check(ok), None, "{ok}");
+        }
+        assert_eq!(
+            check("METHODS returning RETURNING VALUE(r) TYPE i IMPORTING a TYPE i."),
+            Some("parameter sections out of order")
+        );
+        assert!(check("METHODS m EXPORTING line TYPE ANY STRUCTURE.").is_some());
+    }
+
+    /// SAP takes UP TO after ORDER BY in subqueries and OPEN CURSOR.
+    #[test]
+    fn rows_between_order_by_and_into() {
+        let wrong = "SELECT a FROM t ORDER BY a UP TO 5 ROWS INTO TABLE @x.";
+        assert_eq!(check(wrong), Some("UP TO between ORDER BY and INTO"));
+        for ok in [
+            "SELECT a FROM t UP TO 5 ROWS ORDER BY a INTO TABLE @x.",
+            "OPEN CURSOR @c FOR SELECT a FROM t ORDER BY a UP TO 5 ROWS.",
         ] {
             assert_eq!(check(ok), None, "{ok}");
         }

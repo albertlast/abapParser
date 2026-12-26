@@ -33,7 +33,7 @@ fn corpus_object_logic() {
     for dir in list
         .lines()
         .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter(|l| !l.is_empty() && !l.starts_with(['#', '!']))
     {
         // a corpus may be several folders read together
         let paths: Vec<_> = dir.split_whitespace().map(|d| root.join(d)).collect();
