@@ -1000,7 +1000,7 @@ pub struct Condition {
     pub constant: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessKind {
     Read,
@@ -1207,7 +1207,8 @@ pub struct Step {
     /// all conditions that hold when the step runs, outermost first
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub guards: Vec<Guard>,
-    /// data read, changed operands included
+    /// data read, changed operands included; each component is an entry,
+    /// `ls-a` and `ls-b` have the same `name`
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub reads: Vec<DataAccess>,
     /// data written, changed operands included

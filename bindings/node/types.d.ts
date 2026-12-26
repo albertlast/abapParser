@@ -770,7 +770,7 @@ export interface Step {
   id: number;
   /** statement kind, e.g. `If`, `Move`, `Loop`; same names as abaplint */
   kind: string;
-  /** data read, changed operands included */
+  /** data read, changed operands included; each component is an entry, `ls-a` and `ls-b` have the same `name` */
   reads?: DataAccess[];
   span: Span;
   /** database tables read or written, also by called procedures */

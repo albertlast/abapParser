@@ -6,6 +6,7 @@ Wrong results found in a review of the project (2026-12-26).
 
 - **`APPEND LINES OF a TO idx TO b`:** the index was reported as written; only the last `TO` names the table. `STEP n` of `APPEND`, `INSERT` and `DELETE` reads `n`, and `step` is no data object.
 - **`ADD ... THEN ... UNTIL`, `ADD ... FROM ... TO` and `CONVERT KEY OF`:** the operands instead of the keywords, and the result as written. Data objects named like a keyword, as in `APPEND step-a TO t`, are operands.
+- **Every component in `reads` and `writes`:** a step of `logic` listed one entry per data object and access, so `x = ls-b + ls-d` read only `ls-b`, and `SPLIT ... INTO ls-a ls-b` wrote only `ls-a`. Each component is now an entry, with the same `name` and its own `path`; a host that took `name` as unique within a step has to group by it. The data flow and the effects stay per data object, but an effect now has the `inputs` and `tables` of every component a call fills: of `get( IMPORTING a = ls-a b = ls-b )` only those of `ls-a` were found.
 - **Long answers of the data preview are not cut without notice:** lookups in tables, like the classes implementing an interface, took at most 1000 rows as the whole answer. A full answer is now asked again with up to 10,000 rows; if it still looks cut, `notes` says so and the answer is not cached.
 - **Dependencies:** `Cargo.lock` updated to versions without known advisories (rustls, rustls-webpki, the root certificates, serde_json).
 

@@ -4352,16 +4352,17 @@ fn aliases(
     union
 }
 
+/// Keeps the first of the accesses to the same operand: `ls-a` and `ls-b`
+/// are two, `ls-a` and `LS-A` one.
 fn dedup_accesses(list: &mut Vec<m::DataAccess>) {
-    let mut seen: Vec<(String, Option<String>, m::AccessKind)> = Vec::new();
+    let mut seen = HashSet::new();
     list.retain(|a| {
-        let key = (a.name.clone(), a.through.clone(), a.access);
-        if seen.contains(&key) {
-            false
-        } else {
-            seen.push(key);
-            true
-        }
+        seen.insert((
+            a.name.clone(),
+            a.path.to_ascii_lowercase(),
+            a.through.clone(),
+            a.access,
+        ))
     });
 }
 
@@ -5063,6 +5064,70 @@ fn effects(body: &[m::Step]) -> Vec<m::Effect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_component_is_an_access() {
+        let l = crate::logic(
+            "FORM f USING ls TYPE ty CHANGING gs TYPE ty.
+  gs-x = ls-b + ls-d + LS-B.
+  SPLIT ls-t AT '-' INTO gs-a gs-b.
+  DELETE gt WHERE a = ls-b AND c = ls-d.
+  LOOP AT gt ASSIGNING <l>.
+    gs-y = <l>-p + <l>-q.
+  ENDLOOP.
+  gs-z = gs-a.
+ENDFORM.",
+        );
+        let f = procedure(&l, "f");
+        let paths = |list: &[m::DataAccess]| -> Vec<String> {
+            list.iter()
+                .filter(|a| !a.implicit)
+                .map(|a| a.path.clone())
+                .collect()
+        };
+        let sum = find(&f.body, "gs-x = ls-b + ls-d + LS-B");
+        assert_eq!(paths(&sum.reads), ["ls-b", "ls-d"]);
+        assert!(sum.reads.iter().all(|r| r.name == "ls" && r.from_entry));
+        let split = find(&f.body, "SPLIT ls-t AT '-' INTO gs-a gs-b");
+        assert_eq!(paths(&split.writes), ["gs-a", "gs-b"]);
+        let delete = find(&f.body, "DELETE gt WHERE a = ls-b AND c = ls-d");
+        assert_eq!(paths(&delete.reads), ["gt", "ls-b", "ls-d"]);
+        // through a field symbol: each component of the data and of the alias
+        let line = find(&f.body, "gs-y = <l>-p + <l>-q");
+        let of = |name: &str| -> Vec<&str> {
+            line.reads
+                .iter()
+                .filter(|r| r.name == name)
+                .map(|r| r.path.as_str())
+                .collect()
+        };
+        assert_eq!(of("gt"), ["<l>-p", "<l>-q"]);
+        assert_eq!(of("<l>"), ["<l>-p", "<l>-q"]);
+        // the effects stay one per data object
+        let gs: Vec<_> = f.effects.iter().filter(|e| e.name == "gs").collect();
+        assert_eq!(gs.len(), 1);
+        assert_eq!(gs[0].inputs, ["gs", "gt", "ls"]);
+    }
+
+    /// A call filling two components of a structure: the effect depends on
+    /// what both come from.
+    #[test]
+    fn effects_know_every_component_a_call_fills() {
+        let l = crate::logic(
+            "FORM get CHANGING a TYPE i b TYPE i.
+  SELECT SINGLE x FROM za INTO a.
+  SELECT SINGLE x FROM zb INTO b.
+ENDFORM.
+FORM f CHANGING gs TYPE ty.
+  DATA ls TYPE ty.
+  PERFORM get CHANGING ls-a ls-b.
+  gs = ls.
+ENDFORM.",
+        );
+        let f = procedure(&l, "f");
+        let gs = f.effects.iter().find(|e| e.name == "gs").unwrap();
+        assert_eq!(gs.tables, ["ZA", "ZB"]);
+    }
 
     #[test]
     fn cancelled_logic_leaves_out_what_was_not_analyzed() {
@@ -5948,12 +6013,12 @@ GET pernr.
                 .map(|a| a.path.clone())
                 .collect()
         };
-        // one access per variable: `pnp` with the first field
+        // both fields of `pnp`
         assert_eq!(
             fields(&provide.writes),
-            ["pnp-sw-found", "sy-subrc", "sy-tabix"]
+            ["pnp-sw-found", "pnp-sy-tabix", "sy-subrc", "sy-tabix"]
         );
-        assert_eq!(fields(&provide.reads), ["pnp-sw-found"]);
+        assert_eq!(fields(&provide.reads), ["pnp-sw-found", "pnp-sy-tabix"]);
         let check = find(body, "CHECK sy-subrc");
         assert_eq!(check.reads[0].sources, [provide.id]);
         let x = find(body, "x = ");
