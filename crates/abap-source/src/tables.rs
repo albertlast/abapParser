@@ -495,7 +495,11 @@ pub(crate) fn hooks_of(
         }
         let source = match source(&name) {
             Ok(Some(source)) => source,
-            Ok(None) | Err(crate::SourceError::Http { .. }) => continue,
+            Ok(None) => continue,
+            Err(crate::SourceError::Http { .. }) => {
+                crate::cache::mark_incomplete();
+                continue;
+            }
             Err(e) => return Err(e),
         };
         // switched off, only the static parts stay, like declarations

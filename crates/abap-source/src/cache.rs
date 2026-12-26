@@ -3,21 +3,37 @@
 //! the answers of lookups like the enhancements of a program or the
 //! implementations of an interface, under `lookups/`.
 
-use std::collections::HashSet;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::{Badi, Hook, ObjectKind, Result, Source, SourceError, SourceProvider, SourceRef};
 
+thread_local! {
+    /// answers given in this thread that are not all there is
+    static INCOMPLETE: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Tells that the lookup running in this thread gets an answer that may
+/// not be all there is: the system cannot do it, answers with an error or
+/// cuts the answer. Such an answer is not kept in the cache. A note is not
+/// enough to tell, it is in the result only once.
+pub(crate) fn mark_incomplete() {
+    INCOMPLETE.with(|n| n.set(n.get() + 1));
+}
+
+/// Runs a lookup and tells whether its answer is complete.
+pub(crate) fn completeness<T>(ask: impl FnOnce() -> T) -> (T, bool) {
+    let before = INCOMPLETE.with(Cell::get);
+    let answer = ask();
+    (answer, INCOMPLETE.with(Cell::get) == before)
+}
+
 pub struct CachedProvider<P> {
     dir: PathBuf,
     inner: P,
-    /// lookups answered with a note: the inner provider may repeat such an
-    /// answer without one, and it is still none to keep
-    noted: Mutex<HashSet<PathBuf>>,
 }
 
 impl<P: SourceProvider> CachedProvider<P> {
@@ -27,7 +43,6 @@ impl<P: SourceProvider> CachedProvider<P> {
         CachedProvider {
             dir: dir.into(),
             inner,
-            noted: Mutex::new(HashSet::new()),
         }
     }
 
@@ -48,6 +63,15 @@ impl<P: SourceProvider> CachedProvider<P> {
             .join(format!("{name}.{extension}"))
     }
 
+    /// Asks the inner provider, and tells whether the answer is one to
+    /// keep: it is complete, and came without a new note, by which other
+    /// providers than those of this crate tell that it is not.
+    fn ask<T>(&self, ask: impl FnOnce() -> Result<T>) -> Result<(T, bool)> {
+        let notes = self.inner.notes().len();
+        let (answer, complete) = completeness(ask);
+        Ok((answer?, complete && self.inner.notes().len() == notes))
+    }
+
     /// The answer to a lookup from the cache, else from `ask`, then kept.
     fn lookup<T: Serialize + DeserializeOwned>(
         &self,
@@ -58,15 +82,8 @@ impl<P: SourceProvider> CachedProvider<P> {
         if let Some(answer) = self.cached(kind, key) {
             return Ok(answer);
         }
-        let notes = self.inner.notes().len();
-        let answer = ask()?;
-        // an answer the system could not give is no answer to keep
-        let path = self.lookup_path(kind, key);
-        let mut noted = self.noted.lock().unwrap();
-        if self.inner.notes().len() != notes {
-            noted.insert(path);
-        } else if !noted.contains(&path) {
-            drop(noted);
+        let (answer, keep) = self.ask(ask)?;
+        if keep {
             self.keep(kind, key, &answer)?;
         }
         Ok(answer)
@@ -151,12 +168,11 @@ impl<P: SourceProvider> SourceProvider for CachedProvider<P> {
         if missing.exists() {
             return Ok(None);
         }
-        let notes = self.inner.notes().len();
-        let fetched = self.inner.fetch(r)?;
+        let (fetched, complete) = self.ask(|| self.inner.fetch(r))?;
         match &fetched {
             Some(s) => write_atomic(&path, &s.text)?,
-            // not when the system could not tell, which a note says
-            None if self.inner.notes().len() == notes => write_atomic(&missing, "")?,
+            // not when the system could not tell
+            None if complete => write_atomic(&missing, "")?,
             None => {}
         }
         Ok(fetched)
@@ -239,11 +255,11 @@ impl<P: SourceProvider> SourceProvider for CachedProvider<P> {
         if ask.is_empty() {
             return Ok(Some(out));
         }
-        let notes = self.inner.notes().len();
-        let Some(found) = self.inner.data_definitions(&ask)? else {
+        let (found, keep) = self.ask(|| self.inner.data_definitions(&ask))?;
+        let Some(found) = found else {
             return Ok(None);
         };
-        if self.inner.notes().len() == notes {
+        if keep {
             for key in &ask {
                 self.keep("data_definitions", key, &found.get(key))?;
             }
