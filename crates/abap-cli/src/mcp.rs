@@ -2,17 +2,43 @@
 //!
 //! JSON-RPC 2.0, one message per line. Objects are loaded through the
 //! source options of the command line (folders, SAP system, cache) and kept
-//! for the session, so later questions about the same objects are fast.
+//! while the server runs, so later questions about the same objects are fast.
+//!
+//! Speaks both generations of the protocol: since 2026-07-28 each request
+//! names its version in `_meta`, before a session starts with `initialize`.
+//! (<https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning>)
 
 use std::io::{BufRead, Write};
+use std::sync::{mpsc, Arc, Mutex};
 
 use abap_analysis::abap_source::{ObjectKind, SourceRef};
 use abap_analysis::{text, Workspace};
 use abap_model as m;
 use serde_json::{json, Value};
 
-/// Protocol versions this server speaks, newest first.
-const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+/// Protocol versions whose requests carry the version themselves, newest
+/// first.
+const STATELESS_VERSIONS: &[&str] = &["2026-07-28"];
+
+/// Protocol versions that start with the `initialize` handshake, newest
+/// first.
+const HANDSHAKE_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Keys of `_meta` in requests and results of the stateless versions.
+const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const META_CLIENT: &str = "io.modelcontextprotocol/clientInfo";
+const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const META_SERVER: &str = "io.modelcontextprotocol/serverInfo";
+const META_SUBSCRIPTION: &str = "io.modelcontextprotocol/subscriptionId";
+
+const INVALID_REQUEST: i32 = -32600;
+const METHOD_NOT_FOUND: i32 = -32601;
+const INVALID_PARAMS: i32 = -32602;
+const UNSUPPORTED_VERSION: i32 = -32022;
+
+/// How long a client may keep the tool list and the server description, in
+/// milliseconds: they do not change while the server runs.
+const FRESH_MS: u64 = 3_600_000;
 
 /// Longest tool answer in characters; longer ones are cut, with a hint how
 /// to ask for less. Keeps answers within what a model can take in.
@@ -57,48 +83,120 @@ impl Server {
         self
     }
 
-    /// Serves requests from `input` until it ends.
-    pub fn run(&self, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
-        for line in input.lines() {
+    /// Serves requests from `input` until it ends, one after the other. A
+    /// request cancelled before its turn is not worked on, and one cancelled
+    /// at any time not answered.
+    pub fn run(
+        &self,
+        input: impl BufRead + Send + 'static,
+        mut output: impl Write,
+    ) -> std::io::Result<()> {
+        // read in a thread of its own, to see a cancellation while a
+        // request is worked on
+        let requests = Arc::new(Requests::default());
+        let (tx, rx) = mpsc::channel::<std::io::Result<String>>();
+        let seen = requests.clone();
+        std::thread::spawn(move || {
+            for line in input.lines() {
+                if let Ok(line) = &line {
+                    seen.read(line);
+                }
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut send = |message: &Value| -> std::io::Result<()> {
+            writeln!(output, "{message}")?;
+            output.flush()
+        };
+        // subscriptions stay open until cancelled or the input ends
+        let mut open = Vec::new();
+        for line in rx {
             let line = line?;
             if line.trim().is_empty() {
                 continue;
             }
-            let response = match serde_json::from_str::<Value>(&line) {
-                Ok(message) => self.handle(&message),
-                Err(e) => Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
+            let message = match serde_json::from_str::<Value>(&line) {
+                Ok(message) => message,
+                Err(e) => {
+                    send(&error(Value::Null, -32700, &format!("parse error: {e}")))?;
+                    continue;
+                }
             };
-            if let Some(r) = response {
-                writeln!(output, "{r}")?;
-                output.flush()?;
+            let id = message.get("id").cloned().unwrap_or(Value::Null);
+            if requests.cancelled(&id) {
+                requests.done(&id);
+                continue;
             }
+            let answer = self.handle(&message);
+            if answer.as_ref().is_some_and(|a| a.get("method").is_some()) {
+                open.push(id.clone());
+            } else if requests.done(&id) {
+                continue;
+            }
+            if let Some(answer) = answer {
+                send(&answer)?;
+            }
+        }
+        for id in open.into_iter().filter(|id| !requests.done(id)) {
+            send(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {"resultType": "complete", "_meta": {META_SUBSCRIPTION: id}},
+            }))?;
         }
         Ok(())
     }
 
-    /// The response to one message; `None` for notifications.
+    /// The answer to one message: a response, or for a subscription the
+    /// notification that opens it; `None` for notifications.
     pub fn handle(&self, message: &Value) -> Option<Value> {
-        let id = message.get("id").cloned()?;
-        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            // a response, which this server never asks for
+            if message.get("result").is_some() || message.get("error").is_some() {
+                return None;
+            }
+            return Some(error(Value::Null, INVALID_REQUEST, "not a request"));
+        };
+        let id = message.get("id")?.clone();
+        if !id.is_string() && !id.is_number() {
+            return Some(error(
+                Value::Null,
+                INVALID_REQUEST,
+                "the id of a request is a string or a number",
+            ));
+        }
         let params = message.get("params").cloned().unwrap_or(json!({}));
-        let result = match method {
-            "initialize" => {
+        let stateless = match stateless(method, &params) {
+            Ok(s) => s,
+            Err(e) => return Some(json!({"jsonrpc": "2.0", "id": id, "error": e})),
+        };
+        let mut result = match method {
+            "initialize" if !stateless => {
                 let asked = params.get("protocolVersion").and_then(Value::as_str);
                 let version = asked
-                    .filter(|v| PROTOCOL_VERSIONS.contains(v))
-                    .unwrap_or(PROTOCOL_VERSIONS[0]);
+                    .filter(|v| HANDSHAKE_VERSIONS.contains(v))
+                    .unwrap_or(HANDSHAKE_VERSIONS[0]);
                 json!({
                     "protocolVersion": version,
                     "capabilities": {"tools": {}},
-                    "serverInfo": {
-                        "name": "abap-parser",
-                        "title": "ABAP parser",
-                        "version": env!("CARGO_PKG_VERSION"),
-                    },
-                    "instructions": format!("{INSTRUCTIONS} Sources: {}.", self.sources),
+                    "serverInfo": server_info(),
+                    "instructions": self.instructions(),
                 })
             }
-            "ping" => json!({}),
+            "ping" if !stateless => json!({}),
+            "server/discover" if stateless => json!({
+                "supportedVersions": supported_versions(),
+                "capabilities": {"tools": {}},
+                "instructions": self.instructions(),
+                "ttlMs": FRESH_MS,
+                // the instructions name the folders and the SAP system
+                "cacheScope": "private",
+            }),
+            "tools/list" if stateless => {
+                json!({"tools": tools(), "ttlMs": FRESH_MS, "cacheScope": "public"})
+            }
             "tools/list" => json!({"tools": tools()}),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or("");
@@ -107,13 +205,35 @@ impl Server {
                     Ok(text) => tool_result(&text, false),
                     Err(Failure::Tool(e)) => tool_result(&e, true),
                     Err(Failure::Unknown) => {
-                        return Some(error(id, -32602, &format!("unknown tool {name}")))
+                        return Some(error(id, INVALID_PARAMS, &format!("unknown tool {name}")))
                     }
                 }
             }
-            _ => return Some(error(id, -32601, &format!("method not found: {method}"))),
+            // nothing this server has changes: a subscription to nothing
+            "subscriptions/listen" if stateless => {
+                return Some(json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/subscriptions/acknowledged",
+                    "params": {"_meta": {META_SUBSCRIPTION: id}, "notifications": {}},
+                }))
+            }
+            _ => {
+                return Some(error(
+                    id,
+                    METHOD_NOT_FOUND,
+                    &format!("method not found: {method}"),
+                ))
+            }
         };
+        if stateless {
+            result["resultType"] = json!("complete");
+            result["_meta"] = json!({META_SERVER: server_info()});
+        }
         Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+
+    fn instructions(&self) -> String {
+        format!("{INSTRUCTIONS} Sources: {}.", self.sources)
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<String, Failure> {
@@ -304,6 +424,88 @@ impl Server {
         filter_procedures(&mut logic, args);
         Ok(logic_answer(&logic, Detail::of(args)))
     }
+}
+
+/// The requests read and not answered yet, and those of them the client
+/// cancelled.
+#[derive(Default)]
+struct Requests {
+    /// their ids, with whether they are cancelled
+    ids: Mutex<Vec<(Value, bool)>>,
+}
+
+impl Requests {
+    /// Notes a request, or the cancellation of one; that of an unknown or
+    /// answered request is ignored.
+    fn read(&self, line: &str) {
+        let Ok(message) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        let mut ids = self.ids.lock().unwrap();
+        if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
+            let id = message.pointer("/params/requestId");
+            if let Some(r) = ids.iter_mut().find(|(i, _)| Some(i) == id) {
+                r.1 = true;
+            }
+        } else if let Some(id) = message.get("id") {
+            ids.push((id.clone(), false));
+        }
+    }
+
+    fn cancelled(&self, id: &Value) -> bool {
+        self.ids.lock().unwrap().contains(&(id.clone(), true))
+    }
+
+    /// Forgets a request; whether it was cancelled.
+    fn done(&self, id: &Value) -> bool {
+        let mut ids = self.ids.lock().unwrap();
+        ids.iter()
+            .position(|(i, _)| i == id)
+            .is_some_and(|k| ids.remove(k).1)
+    }
+}
+
+/// Whether a request is one of the stateless versions, by its `_meta`; the
+/// error object for a version not supported or metadata missing.
+fn stateless(method: &str, params: &Value) -> Result<bool, Value> {
+    let invalid = |key: &str| json!({"code": INVALID_PARAMS, "message": format!("missing or invalid _meta key {key}")});
+    let meta = |key: &str| params.get("_meta").and_then(|m| m.get(key));
+    let discover = method == "server/discover";
+    match meta(META_VERSION) {
+        None if discover || meta(META_CLIENT).is_some() || meta(META_CAPABILITIES).is_some() => {
+            Err(invalid(META_VERSION))
+        }
+        None => Ok(false),
+        Some(Value::String(v)) if STATELESS_VERSIONS.contains(&v.as_str()) => {
+            match meta(META_CAPABILITIES) {
+                Some(Value::Object(_)) => Ok(true),
+                _ => Err(invalid(META_CAPABILITIES)),
+            }
+        }
+        Some(Value::String(v)) if HANDSHAKE_VERSIONS.contains(&v.as_str()) && !discover => {
+            Ok(false)
+        }
+        Some(Value::String(v)) => Err(json!({
+            "code": UNSUPPORTED_VERSION,
+            "message": "Unsupported protocol version",
+            "data": {"supported": supported_versions(), "requested": v},
+        })),
+        Some(_) => Err(invalid(META_VERSION)),
+    }
+}
+
+/// All versions, newest first: a client without a common stateless one sees
+/// that it can start with `initialize`.
+fn supported_versions() -> Vec<&'static str> {
+    [STATELESS_VERSIONS, HANDSHAKE_VERSIONS].concat()
+}
+
+fn server_info() -> Value {
+    json!({
+        "name": "abap-parser",
+        "title": "ABAP parser",
+        "version": env!("CARGO_PKG_VERSION"),
+    })
 }
 
 enum Failure {
@@ -517,7 +719,7 @@ fn tools() -> Value {
         {
             "name": "analyze_source",
             "title": "Analyze ABAP text",
-            "description": "Analyzes ABAP code given as text, without loading anything: symbols, calls, db, logic or statements.",
+            "description": "Analyzes ABAP code given as text, without loading anything: symbols, calls, db, logic, statements or cds.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -578,6 +780,165 @@ ENDCLASS.",
         assert!(text.contains("ZCL_ORDER_CHECK"), "{text}");
         let (text, _) = call(&s, "find_badi_implementations", json!({"badi": "znone"}));
         assert_eq!(text, "no BAdI ZNONE known");
+    }
+
+    /// A request of version 2026-07-28.
+    fn request(id: Value, method: &str, mut params: Value) -> Value {
+        params["_meta"] = json!({META_VERSION: "2026-07-28", META_CAPABILITIES: {}});
+        json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+    }
+
+    #[test]
+    fn stateless_requests() {
+        let s = server();
+        let ask =
+            |method: &str, params: Value| s.handle(&request(json!("r1"), method, params)).unwrap();
+        let r = ask("server/discover", json!({}));
+        assert_eq!(r["id"], "r1");
+        assert_eq!(r["result"]["supportedVersions"][0], "2026-07-28");
+        assert_eq!(r["result"]["supportedVersions"][1], "2025-11-25");
+        assert_eq!(r["result"]["resultType"], "complete");
+        assert_eq!(r["result"]["cacheScope"], "private");
+        assert_eq!(r["result"]["_meta"][META_SERVER]["name"], "abap-parser");
+        assert!(r["result"]["instructions"].is_string());
+
+        // no handshake before
+        let r = ask("tools/list", json!({}));
+        assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(r["result"]["cacheScope"], "public");
+        assert!(r["result"]["ttlMs"].is_u64());
+        let r = ask(
+            "tools/call",
+            json!({"name": "get_symbols", "arguments": {"object": "CLAS:ZCL_ORDERS"}}),
+        );
+        assert_eq!(r["result"]["isError"], false);
+        assert_eq!(r["result"]["resultType"], "complete");
+
+        // gone in this version
+        for method in ["initialize", "ping", "nope"] {
+            assert_eq!(ask(method, json!({}))["error"]["code"], -32601, "{method}");
+        }
+        let r = ask("tools/call", json!({"name": "nope"}));
+        assert_eq!(r["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn versions_and_metadata_of_requests() {
+        let s = server();
+        let ask = |method: &str, meta: Value| {
+            s.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": method,
+                "params": {"_meta": meta}}))
+                .unwrap()
+        };
+        let r = ask(
+            "tools/list",
+            json!({META_VERSION: "2099-01-01", META_CAPABILITIES: {}}),
+        );
+        assert_eq!(r["error"]["code"], -32022);
+        assert_eq!(r["error"]["data"]["requested"], "2099-01-01");
+        assert_eq!(r["error"]["data"]["supported"][0], "2026-07-28");
+        for (method, meta) in [
+            ("tools/list", json!({META_VERSION: "2026-07-28"})),
+            (
+                "tools/list",
+                json!({META_VERSION: 1, META_CAPABILITIES: {}}),
+            ),
+            ("tools/list", json!({META_CAPABILITIES: {}})),
+            ("server/discover", json!({})),
+        ] {
+            assert_eq!(ask(method, meta.clone())["error"]["code"], -32602, "{meta}");
+        }
+        // clients of a session: only their own metadata, the old results
+        let r = ask("tools/list", json!({"progressToken": 7}));
+        assert!(r["result"]["tools"].is_array());
+        assert!(r["result"].get("resultType").is_none());
+        assert_eq!(ask("ping", json!({}))["result"], json!({}));
+
+        // the newest handshake version for one not known
+        for (asked, got) in [("2025-11-25", "2025-11-25"), ("1999-01-01", "2025-11-25")] {
+            let r = s
+                .handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {"protocolVersion": asked, "capabilities": {}}}))
+                .unwrap();
+            assert_eq!(r["result"]["protocolVersion"], got);
+        }
+    }
+
+    #[test]
+    fn messages_that_are_no_requests() {
+        let s = server();
+        let code = |m: Value| s.handle(&m).map(|r| r["error"]["code"].clone());
+        assert_eq!(code(json!([])), Some(json!(-32600)));
+        assert_eq!(
+            code(json!({"jsonrpc": "2.0", "id": 1})),
+            Some(json!(-32600))
+        );
+        assert_eq!(
+            code(json!({"jsonrpc": "2.0", "id": null, "method": "ping"})),
+            Some(json!(-32600))
+        );
+        // answers to nothing, and notifications
+        assert_eq!(code(json!({"jsonrpc": "2.0", "id": 1, "result": {}})), None);
+        assert_eq!(
+            code(json!({"jsonrpc": "2.0", "method": "notifications/cancelled"})),
+            None
+        );
+    }
+
+    /// The answers of a server to these messages.
+    fn session(messages: &[Value]) -> Vec<Value> {
+        let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
+        let mut out = Vec::new();
+        server()
+            .run(std::io::Cursor::new(input.into_bytes()), &mut out)
+            .unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn subscriptions_open_and_close() {
+        let listen = |id: u32| {
+            request(
+                json!(id),
+                "subscriptions/listen",
+                json!({"notifications": {"toolsListChanged": true}}),
+            )
+        };
+        let out = session(&[listen(1), request(json!(2), "tools/list", json!({}))]);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0]["method"], "notifications/subscriptions/acknowledged");
+        assert_eq!(out[0]["params"]["_meta"][META_SUBSCRIPTION], 1);
+        assert_eq!(out[0]["params"]["notifications"], json!({}));
+        assert_eq!(out[1]["id"], 2);
+        // the end of the input closes it
+        assert_eq!(out[2]["id"], 1);
+        assert_eq!(out[2]["result"]["_meta"][META_SUBSCRIPTION], 1);
+    }
+
+    #[test]
+    fn cancelled_requests_get_no_answer() {
+        let requests = Requests::default();
+        let cancel = |id: Value| {
+            requests.read(
+                &json!({"method": "notifications/cancelled", "params": {"requestId": id}})
+                    .to_string(),
+            )
+        };
+        requests.read(r#"{"id": 1, "method": "ping"}"#);
+        requests.read(r#"{"id": "1", "method": "ping"}"#);
+        cancel(json!("1"));
+        assert!(!requests.cancelled(&json!(1)));
+        assert!(requests.cancelled(&json!("1")));
+        assert!(requests.done(&json!("1")));
+        assert!(!requests.done(&json!(1)));
+        // answered or unknown: ignored, the id can be used again
+        cancel(json!(1));
+        requests.read(r#"{"id": 1, "method": "ping"}"#);
+        assert!(!requests.cancelled(&json!(1)));
     }
 
     fn call(s: &Server, tool: &str, args: Value) -> (String, bool) {

@@ -222,8 +222,8 @@ fn main() -> ExitCode {
         "mcp" => {
             let server = mcp::Server::new(args.options.build().map_err(|e| e.to_string()))
                 .with_follow(args.follow.clone());
-            let stdin = std::io::stdin();
-            match server.run(stdin.lock(), std::io::stdout()) {
+            let stdin = std::io::BufReader::new(std::io::stdin());
+            match server.run(stdin, std::io::stdout()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("{e}");

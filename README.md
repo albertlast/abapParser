@@ -420,6 +420,8 @@ So take the tables and their flow from `logic`, leave out steps with a guard `co
 
 `abap mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It gives language models the analyses as tools, with sources from the same options as the other commands: folders, an SAP system, a cache. Loaded objects are kept for the session.
 
+It speaks the protocol versions 2026-07-28, where every request names its version and there is no handshake, and 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, which start with `initialize`; the client decides. Requests are worked on one after the other. One that the client cancels gets no answer, and is not started if it still waits; an analysis already running is finished, since what it loaded is kept for later questions.
+
 | Tool                        | Answers                                                                                                                                                                                                  |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_source`                | source of an object with row numbers, optionally a row range                                                                                                                                             |
