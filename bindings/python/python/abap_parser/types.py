@@ -621,13 +621,15 @@ class _GuardRequired(TypedDict):
     negated: bool
     """the condition is false, e.g. in ELSE or after `IF x. RETURN. ENDIF.`"""
     statement: int
-    """the step with the condition, e.g. an IF, WHEN or CHECK"""
+    """the step with the condition, e.g. an IF, WHEN or CHECK; with `any` the IF or CASE with the branch that leaves"""
     text: str
-    """the condition as written"""
+    """the condition as written; with `any` its conditions joined by OR"""
 
 
 class Guard(_GuardRequired, total=False):
     """A condition that holds when a step runs."""
+    any: List[Guard]
+    """at least one of these conditions holds, after a branch that leaves the block only in some cases: `a = 1` false or `b = 2` false after `IF a = 1. IF b = 2. RETURN. ENDIF. ENDIF.`"""
     constant: bool
     """the condition reads no data (its `constant`): true when the guard always holds, false when it never does, as in `IF 1 = 0`, so the step never runs"""
     subrc: List[int]
@@ -855,7 +857,7 @@ class Step(_StepRequired, total=False):
     condition: Condition
     """condition of IF, ELSEIF, WHEN, WHILE, CHECK, LOOP ... WHERE, CATCH ..."""
     guards: List[Guard]
-    """all conditions that hold when the step runs, outermost first"""
+    """all conditions that hold when the step runs, outermost first: those of the blocks around it, and those that let the statements before it go on, like `x` false after `IF x. RETURN. ENDIF.`; not what a RETURN in a loop before it means"""
     reads: List[DataAccess]
     """data read, changed operands included; each component is an entry, `ls-a` and `ls-b` have the same `name`"""
     tables: List[TableAccess]

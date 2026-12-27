@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_FUGR" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <AREAT>Stock of hired equipment</AREAT>
+   <INCLUDES>
+    <SOBJ_NAME>LZHIRE_STOCKF01</SOBJ_NAME>
+    <SOBJ_NAME>LZHIRE_STOCKTOP</SOBJ_NAME>
+    <SOBJ_NAME>SAPLZHIRE_STOCK</SOBJ_NAME>
+   </INCLUDES>
+   <FUNCTIONS>
+    <item>
+     <FUNCNAME>Z_HIRE_BLOCK_ITEM</FUNCNAME>
+     <SHORT_TEXT>Block a contract</SHORT_TEXT>
+     <IMPORT>
+      <RSIMP>
+       <PARAMETER>IV_CONTRACT</PARAMETER>
+       <TYP>ZHIRE_CONTRACT-CONTRACT</TYP>
+      </RSIMP>
+     </IMPORT>
+    </item>
+    <item>
+     <FUNCNAME>Z_HIRE_POST_STOCK</FUNCNAME>
+     <SHORT_TEXT>Post returned equipment to stock</SHORT_TEXT>
+     <IMPORT>
+      <RSIMP>
+       <PARAMETER>IV_MATERIAL</PARAMETER>
+       <TYP>ZHIRE_STOCK-MATERIAL</TYP>
+      </RSIMP>
+      <RSIMP>
+       <PARAMETER>IV_PLANT</PARAMETER>
+       <TYP>ZHIRE_STOCK-PLANT</TYP>
+      </RSIMP>
+      <RSIMP>
+       <PARAMETER>IV_QUANTITY</PARAMETER>
+       <TYP>ZHIRE_STOCK-QUANTITY</TYP>
+      </RSIMP>
+     </IMPORT>
+    </item>
+   </FUNCTIONS>
+  </asx:values>
+ </asx:abap>
+</abapGit>

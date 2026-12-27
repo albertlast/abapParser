@@ -1373,17 +1373,23 @@ impl Workspace {
         })
     }
 
+    /// The group of a function module, upper case; none when not known.
+    fn function_group(&self, function: &str) -> Option<String> {
+        match self.provider.function_group(function) {
+            Ok(g) => g.map(|g| g.to_ascii_uppercase()),
+            Err(e) => {
+                self.record(format!("function_group:{function}"), &e);
+                None
+            }
+        }
+    }
+
     /// The work areas of TABLES in the TOP include of the group of a
     /// function module, `L<group>TOP` or `/ABC/L<group>TOP`, and in the
     /// includes it includes; empty when the group is not known.
     fn function_group_work_areas(&self, function: &str) -> Vec<String> {
-        let group = match self.provider.function_group(function) {
-            Ok(Some(g)) => g.to_ascii_uppercase(),
-            Ok(None) => return Vec::new(),
-            Err(e) => {
-                self.record(format!("function_group:{function}"), &e);
-                return Vec::new();
-            }
+        let Some(group) = self.function_group(function) else {
+            return Vec::new();
         };
         if let Some(w) = self.group_work_areas.lock().unwrap().get(&group) {
             return w.clone();
@@ -1661,6 +1667,27 @@ impl Workspace {
                 out.push(c);
             }
             out.extend(self.table_function_calls(&u.file, &u.reference.to_string()));
+        }
+        // a function module by itself: a form that is not in it is in another
+        // include of its group
+        if object.reference.kind == ObjectKind::Func {
+            let elsewhere = |c: &m::Call| {
+                c.kind == m::CallKind::Form
+                    && !c.dynamic
+                    && c.program.is_none()
+                    && !object
+                        .symbols
+                        .forms
+                        .iter()
+                        .any(|f| f.name.eq_ignore_ascii_case(&c.name))
+            };
+            if out.iter().any(elsewhere) {
+                let group = self.function_group(&object.reference.name);
+                let main = group.map(|g| main_program_of_group(&g).to_ascii_lowercase());
+                for c in out.iter_mut().filter(|c| elsewhere(c)) {
+                    c.program = main.clone();
+                }
+            }
         }
         if let Some(program) =
             program.filter(|_| matches!(object.reference.kind, ObjectKind::Prog | ObjectKind::Fugr))

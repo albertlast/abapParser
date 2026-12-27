@@ -495,6 +495,15 @@ fn local_name(name: &str) -> &str {
     name
 }
 
+/// The function group of its main program: `ZGRP` for `SAPLZGRP`, `/ABC/GRP`
+/// for `/ABC/SAPLGRP`; none for other programs.
+pub(crate) fn group_of_main_program(program: &str) -> Option<String> {
+    let local = local_name(program);
+    let group = local.strip_prefix("SAPL").filter(|g| !g.is_empty())?;
+    let prefix = &program[..program.len() - local.len()];
+    Some(format!("{prefix}{group}"))
+}
+
 /// The object of a file name, and for function modules their group.
 fn parse_file_name(file: &str) -> Option<(SourceRef, Option<String>)> {
     let lower = file.to_ascii_lowercase();
@@ -551,12 +560,8 @@ impl SourceProvider for FsProvider {
         let mut path = self.index.get(reference);
         // the main program of a function group is also a program
         if path.is_none() && reference.kind == ObjectKind::Prog {
-            let local = local_name(&reference.name);
-            if let Some(group) = local.strip_prefix("SAPL") {
-                let prefix = &reference.name[..reference.name.len() - local.len()];
-                path = self
-                    .index
-                    .get(&SourceRef::function_group(&format!("{prefix}{group}")));
+            if let Some(group) = group_of_main_program(&reference.name) {
+                path = self.index.get(&SourceRef::function_group(&group));
             }
         }
         let Some(path) = path else {

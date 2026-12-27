@@ -7,6 +7,8 @@ use std::fmt::Write;
 
 use abap_model as m;
 
+use crate::logic::has_word;
+
 /// Classes, interfaces, routines and global declarations, written like
 /// their ABAP definitions; `" 12` gives the row, `" 12-40` a range.
 pub fn symbols(s: &m::FileSymbols) -> String {
@@ -780,12 +782,14 @@ fn procedure(out: &mut String, p: &m::Procedure) {
             .map(|g| {
                 let mut text = if g.negated {
                     format!("NOT ( {} )", squeeze(&g.text))
+                } else if s.guards.len() > 1 && has_word(&g.text, &["OR", "EQUIV"]) {
+                    format!("( {} )", squeeze(&g.text))
                 } else {
                     squeeze(&g.text)
                 };
                 // the rows of the statements setting the sy-subrc checked
                 let mut set: Vec<String> = Vec::new();
-                for id in &g.subrc {
+                for id in g.subrc.iter().chain(g.any.iter().flat_map(|g| &g.subrc)) {
                     if let Some(s) = steps.iter().find(|s| s.id == *id) {
                         let row = s.span.start.row.to_string();
                         if !set.contains(&row) {

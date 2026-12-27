@@ -562,15 +562,17 @@ export interface GraphUnit {
 
 /** A condition that holds when a step runs. */
 export interface Guard {
+  /** at least one of these conditions holds, after a branch that leaves the block only in some cases: `a = 1` false or `b = 2` false after `IF a = 1. IF b = 2. RETURN. ENDIF. ENDIF.` */
+  any?: Guard[];
   /** the condition reads no data (its `constant`): true when the guard always holds, false when it never does, as in `IF 1 = 0`, so the step never runs */
   constant?: boolean;
   /** the condition is false, e.g. in ELSE or after `IF x. RETURN. ENDIF.` */
   negated: boolean;
-  /** the step with the condition, e.g. an IF, WHEN or CHECK */
+  /** the step with the condition, e.g. an IF, WHEN or CHECK; with `any` the IF or CASE with the branch that leaves */
   statement: number;
   /** the condition checks `sy-subrc`: the statements that may have set the value it checks, like the READ TABLE before `IF sy-subrc = 0` */
   subrc?: number[];
-  /** the condition as written */
+  /** the condition as written; with `any` its conditions joined by OR */
   text: string;
 }
 
@@ -769,7 +771,7 @@ export interface Step {
   children?: Step[];
   /** condition of IF, ELSEIF, WHEN, WHILE, CHECK, LOOP ... WHERE, CATCH ... */
   condition?: Condition;
-  /** all conditions that hold when the step runs, outermost first */
+  /** all conditions that hold when the step runs, outermost first: those of the blocks around it, and those that let the statements before it go on, like `x` false after `IF x. RETURN. ENDIF.`; not what a RETURN in a loop before it means */
   guards?: Guard[];
   /** index of the statement in the file, as in the statements API */
   id: number;
