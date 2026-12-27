@@ -6,6 +6,10 @@
 - **Forms of the function group:** a function module analyzed by itself or followed from a caller did not find the forms of its group (`PERFORM save.` with the form in `LZGRPF01`): the call was `missing`, and the tables the form writes were not among the effects. The call now names the main program of the group in `program`, and is followed like any call into another object, in `logic` and the call graph. A host's `query` function is asked for the group in TFDIR when a function module calls such a form.
 - **Conditions with OR in the text of `logic`** are in parentheses where they are joined with others by AND.
 - **`LEAVE TO LIST-PROCESSING`** does not leave the procedure: the statements after it run.
+- **CDS views with UNION:** `cds` gave the elements and WHERE of the first select only; those of the selects after UNION, EXCEPT and INTERSECT were left out without a word. Each is now in the new `branches`, with its operator, sources, elements and conditions, and how deep in parentheses it is. GROUP BY and HAVING are in the new `group_by_text` and `having_text`.
+- **CDS elements lost after an annotation:** an annotation without a value, like `@UI.hidden` or `@VDM.private`, took the next word with it: a field after it was missing or had a wrong name, and a definition after it had no kind and no name. Fields in a list before FROM were missing too (`SELECT a, b FROM t`), and those of external entities.
+- **What a CDS element is made of:** a parameter written `:p` is `$PARAMETERS.P`, no field of the table; the names of arguments (`amount => x`) and enumerated constants are no fields; aliases without AS are resolved; associations defined as elements of custom and abstract entities are in `associations`; `x : localized` keeps its field; `redirected to` in an extension no longer gives its words as fields.
+- **CDS syntax:** numbers as operands of aggregate functions, `sum( 1 )`, joins in parentheses at the start of a view entity's sources, and fields of a source with parameters as arguments of functions are no errors.
 
 ## 0.8.0
 

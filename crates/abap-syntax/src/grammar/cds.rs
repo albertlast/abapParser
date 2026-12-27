@@ -75,25 +75,38 @@ pub(super) fn expression(e: E) -> Option<Rule> {
     })
 }
 
+// numbers as operands, `sum( 1 )`, are in SAP's views; COUNT takes them only
+// with DISTINCT
 fn cds_aggregate() -> Rule {
-    seq!(
-        alt_prio!("MAX", "MIN", "SUM", "AVG", "COUNT"),
-        "(",
-        opt_prio(alt_prio!("DISTINCT", "ALL")),
-        alt_prio!(
-            E::CDSArithmetics,
-            E::CDSArithParen,
-            E::CDSCast,
-            E::CDSCase,
-            seq!(E::CDSFunction, "AS", E::CDSType),
-            E::CDSFunction,
-            seq!(E::CDSPrefixedName, "AS", E::CDSType),
-            E::CDSPrefixedName,
-            E::CDSString,
-            "*"
+    alt_prio!(
+        seq!("COUNT", "(", "DISTINCT", E::CDSInteger, ")"),
+        seq!(
+            alt_prio!("MAX", "MIN", "SUM", "AVG"),
+            "(",
+            opt_prio(alt_prio!("DISTINCT", "ALL")),
+            E::CDSInteger,
+            opt(seq!("AS", E::CDSType)),
+            ")"
         ),
-        opt(seq!("AS", E::CDSType)),
-        ")"
+        seq!(
+            alt_prio!("MAX", "MIN", "SUM", "AVG", "COUNT"),
+            "(",
+            opt_prio(alt_prio!("DISTINCT", "ALL")),
+            alt_prio!(
+                E::CDSArithmetics,
+                E::CDSArithParen,
+                E::CDSCast,
+                E::CDSCase,
+                seq!(E::CDSFunction, "AS", E::CDSType),
+                E::CDSFunction,
+                seq!(E::CDSPrefixedName, "AS", E::CDSType),
+                E::CDSPrefixedName,
+                E::CDSString,
+                "*"
+            ),
+            opt(seq!("AS", E::CDSType)),
+            ")"
+        )
     )
 }
 
@@ -2090,6 +2103,8 @@ fn cds_function() -> Rule {
     )
 }
 
+// a field of a data source with parameters may be an argument:
+// `coalesce( texts( p_lang : $parameters.p_lang ).title, title )`
 fn cds_function_input() -> Rule {
     alt_prio!(
         seq!(
@@ -2101,6 +2116,14 @@ fn cds_function_input() -> Rule {
                 E::CDSArithParen,
                 E::CDSAggregate,
                 E::CDSCast,
+                seq!(
+                    E::CDSFunction,
+                    plus_prio(seq!(
+                        ".",
+                        E::CDSName,
+                        opt_prio(alt_prio!(E::CDSParametersSelect, E::CDSParameters))
+                    ))
+                ),
                 E::CDSFunction,
                 E::CDSCase,
                 E::CDSString,
@@ -2113,6 +2136,14 @@ fn cds_function_input() -> Rule {
             E::CDSArithParen,
             E::CDSAggregate,
             E::CDSCast,
+            seq!(
+                E::CDSFunction,
+                plus_prio(seq!(
+                    ".",
+                    E::CDSName,
+                    opt_prio(alt_prio!(E::CDSParametersSelect, E::CDSParameters))
+                ))
+            ),
             E::CDSFunction,
             E::CDSCase,
             E::CDSString,

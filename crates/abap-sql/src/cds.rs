@@ -39,8 +39,11 @@ fn lex(src: &str) -> Vec<Token> {
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
-        if c.is_ascii_whitespace() {
+        if c.is_ascii_whitespace() || c == 0x0b {
             i += 1;
+        } else if src[i..].starts_with('\u{a0}') {
+            // a no-break space, pasted from elsewhere, is a blank for SAP
+            i += '\u{a0}'.len_utf8();
         } else if (c == b'/' || c == b'-') && b.get(i + 1) == Some(&c) {
             // `//` and `--` comments
             while i < b.len() && b[i] != b'\n' {
@@ -149,6 +152,26 @@ const CLAUSE_END: &[&str] = &[
     "except",
     "intersect",
     "redirected",
+    "with",
+    "on",
+];
+
+/// Words that may follow a data source or a target and are no alias.
+const NO_ALIAS: &[&str] = &["as", "bind", "select", "child", "redefine", "from"];
+
+/// Words a definition may start with, DEFINE being optional.
+const START_WORDS: &[&str] = &[
+    "define",
+    "extend",
+    "root",
+    "view",
+    "abstract",
+    "custom",
+    "table",
+    "hierarchy",
+    "transient",
+    "writable",
+    "external",
 ];
 
 struct Parser<'a> {
@@ -207,13 +230,16 @@ impl Parser<'_> {
             j += 1;
         }
         let mut name = String::new();
-        while let Some(x) = self.t.get(j) {
-            if x.kind == Kind::Word || x.punct(".") {
-                name.push_str(&x.text);
-                j += 1;
-            } else {
+        while let Some(x) = self.t.get(j).filter(|x| x.kind == Kind::Word) {
+            name.push_str(&x.text);
+            j += 1;
+            // without a dot the next word is no part of it: `@VDM.private
+            // define view`, `@UI.hidden field`
+            if !self.punct(j, ".") {
                 break;
             }
+            name.push('.');
+            j += 1;
         }
         if !self.punct(j, ":") {
             return (name, String::new(), j);
@@ -223,7 +249,16 @@ impl Parser<'_> {
         if self.punct(j, "{") || self.punct(j, "[") {
             j = self.close(j);
         } else if j < self.t.len() {
-            j += 1;
+            // the sign of a number is a token of its own
+            j += if self.punct(j, "-") || self.punct(j, "+") {
+                2
+            } else {
+                1
+            };
+            // #( 'ENUM' )
+            if self.t[j - 1].text == "#" && self.punct(j, "(") {
+                j = self.close(j);
+            }
             // #ENUM.VALUE or a negative number
             while self.punct(j, ".") && self.t.get(j + 1).is_some_and(|x| x.kind == Kind::Word) {
                 j += 2;
@@ -232,8 +267,25 @@ impl Parser<'_> {
         (name, self.text(from, j), j)
     }
 
+    /// The alias at `i`, with AS or, in DDIC-based views, without; and the
+    /// index after it.
+    fn alias(&self, i: usize) -> (Option<String>, usize) {
+        let word = |i: usize| self.t.get(i).filter(|x| x.kind == Kind::Word);
+        if self.is(i, "as") {
+            if let Some(x) = word(i + 1) {
+                return (Some(x.text.clone()), i + 2);
+            }
+        }
+        match word(i) {
+            Some(x) if !CLAUSE_END.iter().chain(NO_ALIAS).any(|w| x.is(w)) => {
+                (Some(x.text.clone()), i + 1)
+            }
+            _ => (None, i),
+        }
+    }
+
     /// The end of a clause starting at `i`: the next top level word of
-    /// `ends`, an opening brace, or a semicolon.
+    /// `ends`, a brace, a closing parenthesis or a semicolon.
     fn clause_end(&self, i: usize, ends: &[&str]) -> usize {
         let mut j = i;
         while j < self.t.len() {
@@ -242,7 +294,12 @@ impl Parser<'_> {
                 j = self.close(j);
                 continue;
             }
-            if x.punct("{") || x.punct(";") || x.punct("}") {
+            // in a list before FROM; its value may have braces
+            if x.punct("@") {
+                j = self.annotation(j).2;
+                continue;
+            }
+            if [")", "{", "}", ";"].iter().any(|c| x.punct(c)) {
                 return j;
             }
             if x.kind == Kind::Word && ends.iter().any(|e| x.is(e)) {
@@ -287,6 +344,9 @@ fn definition(src: &str) -> m::CdsDefinition {
         associations: Vec::new(),
         elements: Vec::new(),
         where_text: None,
+        group_by_text: None,
+        having_text: None,
+        branches: Vec::new(),
         implemented_by: None,
         release: None,
         error: None,
@@ -294,7 +354,7 @@ fn definition(src: &str) -> m::CdsDefinition {
     };
     let mut i = 0;
     // annotations of the entity
-    while i < p.t.len() && !p.is(i, "define") && !p.is(i, "extend") {
+    while i < p.t.len() && !START_WORDS.iter().any(|w| p.is(i, w)) {
         if p.punct(i, "@") {
             let (name, value, next) = p.annotation(i);
             let value = value.trim_matches('\'').to_string();
@@ -313,7 +373,9 @@ fn definition(src: &str) -> m::CdsDefinition {
     };
     d.span = span_of(src, start.start, src.len());
     let extend = start.is("extend");
-    i += 1;
+    if extend || start.is("define") {
+        i += 1;
+    }
     // the kind: the words up to the name
     const KIND_WORDS: &[&str] = &[
         "root",
@@ -325,6 +387,7 @@ fn definition(src: &str) -> m::CdsDefinition {
         "custom",
         "hierarchy",
         "transient",
+        "writable",
         "external",
         "projection",
     ];
@@ -349,18 +412,30 @@ fn definition(src: &str) -> m::CdsDefinition {
     d.name = name.text.clone();
     i += 1;
     if extend {
-        // EXTEND VIEW [ENTITY] name WITH { elements }
-        if let Some(open) = (i..p.t.len()).find(|j| p.punct(*j, "{")) {
-            d.sources.push(m::CdsSource {
+        // EXTEND VIEW [ENTITY] name WITH associations { elements }, and the
+        // elements for each select of a view with UNION
+        let first = m::CdsBranch {
+            sources: vec![m::CdsSource {
                 name: d.name.to_ascii_uppercase(),
                 alias: None,
                 role: "extended".to_string(),
                 on: None,
-            });
-            let close = p.close(open);
-            elements(&p, open + 1, close - 1, &mut d);
-        }
+            }],
+            ..select("")
+        };
+        selects(&p, i, first, &mut d);
         return d;
+    }
+    // names of the elements: VIEW name( a, b ) AS SELECT
+    let mut names = Vec::new();
+    if p.punct(i, "(") {
+        let close = p.close(i);
+        names = p.t[i..close]
+            .iter()
+            .filter(|x| x.kind == Kind::Word)
+            .map(|x| x.text.clone())
+            .collect();
+        i = close;
     }
     // WITH PARAMETERS p : type, ...
     if p.is(i, "with") && p.is(i + 1, "parameters") {
@@ -396,7 +471,7 @@ fn definition(src: &str) -> m::CdsDefinition {
     if p.is(i, "returns") {
         if let Some(open) = (i..p.t.len()).find(|j| p.punct(*j, "{")) {
             let close = p.close(open);
-            elements(&p, open + 1, close - 1, &mut d);
+            d.elements = elements(&p, open + 1, close - 1, false, &mut d.associations);
             i = close;
         }
         if let Some(k) = (i..p.t.len()).find(|j| p.is(*j, "method")) {
@@ -407,66 +482,169 @@ fn definition(src: &str) -> m::CdsDefinition {
         }
         return d;
     }
-    // abstract and custom entities: { fields }
+    // EXTERNAL ENTITY name EXTERNAL NAME x { fields }
+    if d.kind.contains("external") {
+        while i < p.t.len() && !p.punct(i, "{") {
+            i += 1;
+        }
+    }
+    // abstract, custom, table and external entities: { fields }
     if p.punct(i, "{") {
         let close = p.close(i);
-        elements(&p, i + 1, close - 1, &mut d);
+        d.elements = elements(&p, i + 1, close - 1, false, &mut d.associations);
         return d;
     }
     // PROVIDER CONTRACT ... AS SELECT / AS PROJECTION ON / AS PARENT CHILD HIERARCHY
     while i < p.t.len() && !p.is(i, "as") {
         i += 1;
     }
-    let mut role = "from";
-    let mut first = true;
+    selects(&p, i, select(""), &mut d);
+    for (e, name) in d.elements.iter_mut().zip(names) {
+        e.name = name;
+    }
+    d
+}
+
+/// A select nothing is known of yet.
+fn select(operator: &str) -> m::CdsBranch {
+    m::CdsBranch {
+        operator: operator.to_string(),
+        depth: 0,
+        sources: Vec::new(),
+        elements: Vec::new(),
+        where_text: None,
+        group_by_text: None,
+        having_text: None,
+    }
+}
+
+/// The selects of a view from `i` on, with the clauses of a projection view
+/// or a hierarchy: the first goes to the definition itself, those after
+/// UNION, EXCEPT and INTERSECT to its branches.
+fn selects(p: &Parser, mut i: usize, first: m::CdsBranch, d: &mut m::CdsDefinition) {
+    const SET_OPERATORS: &[&str] = &["union", "except", "intersect"];
+    const AFTER_WHERE: &[&str] = &["group", "having", "union", "except", "intersect", "with"];
+    const AFTER_GROUP_BY: &[&str] = &["having", "union", "except", "intersect", "with"];
+    let mut done: Vec<m::CdsBranch> = Vec::new();
+    let mut s = first;
+    // an extension of an abstract or custom entity has fields with types
+    let of_select = !d.kind.contains("abstract") && !d.kind.contains("custom");
+    // open parentheses, and those around the first select
+    let mut open = 0i32;
+    let mut outer = None;
     while i < p.t.len() {
         if p.is(i, "as") && p.is(i + 1, "projection") && p.is(i + 2, "on") {
-            i = source(&p, i + 3, "projection", &mut d);
-        } else if p.is(i, "as") && p.is(i + 1, "select") || p.is(i, "select") {
-            i += if p.is(i, "as") { 2 } else { 1 };
+            i = source(p, i + 3, "projection", &mut s.sources);
+        } else if p.is(i, "select") {
+            s.depth = (open - *outer.get_or_insert(open)).max(0) as u32;
+            i += 1;
             if p.is(i, "distinct") {
                 i += 1;
             }
+            // SELECT a, b FROM source, without braces
+            let from = p.clause_end(i, &["from"]);
+            if from > i && p.is(from, "from") {
+                s.elements = elements(p, i, from, true, &mut d.associations);
+                i = from;
+            }
             if p.is(i, "from") {
-                i = source(&p, i + 1, role, &mut d);
-            }
-        } else if p.is(i, "source") && p.t.get(i + 1).is_some_and(|x| x.kind == Kind::Word) {
-            // hierarchy: SOURCE name CHILD TO PARENT ASSOCIATION _x
-            i = source(&p, i + 1, "from", &mut d);
-        } else if let Some(join) = join_at(&p, i) {
-            let (kind, at) = join;
-            i = source(&p, at, &kind, &mut d);
-            if p.is(i, "on") {
-                let end = p.clause_end(i + 1, CLAUSE_END);
-                if let Some(s) = d.sources.last_mut() {
-                    s.on = Some(p.text(i + 1, end));
+                i += 1;
+                // joins in parentheses
+                while p.punct(i, "(") {
+                    open += 1;
+                    i += 1;
                 }
-                i = end;
+                i = source(p, i, "from", &mut s.sources);
             }
-        } else if p.is(i, "association") || p.is(i, "composition") {
-            i = association(&p, i, &mut d);
-        } else if p.punct(i, "{") {
-            let close = p.close(i);
-            if first {
-                elements(&p, i + 1, close - 1, &mut d);
-                first = false;
+        } else if d.kind.contains("hierarchy")
+            && p.is(i, "source")
+            && p.t.get(i + 1).is_some_and(|x| x.kind == Kind::Word)
+        {
+            // hierarchy: SOURCE name CHILD TO PARENT ASSOCIATION _x
+            i = source(p, i + 1, "from", &mut s.sources);
+            if p.is(i, "child") && p.is(i + 3, "association") {
+                i += 5;
             }
-            i = close;
-        } else if p.is(i, "where") {
-            let end = p.clause_end(i + 1, &["group", "having", "union", "except", "intersect"]);
-            if role == "from" {
-                d.where_text = Some(p.text(i + 1, end));
+        } else if let Some((kind, mut at)) = join_at(p, i) {
+            while p.punct(at, "(") {
+                open += 1;
+                at += 1;
+            }
+            i = source(p, at, &kind, &mut s.sources);
+        } else if p.is(i, "on") {
+            // of the last join without one: in `a JOIN ( b JOIN c ON x ) ON
+            // y` the second belongs to b
+            let end = p.clause_end(i + 1, CLAUSE_END);
+            let waiting = s.sources.iter_mut().rev().find(|x| {
+                x.on.is_none() && x.role.ends_with("join") && !x.role.starts_with("cross")
+            });
+            if let Some(join) = waiting {
+                join.on = Some(p.text(i + 1, end));
             }
             i = end;
-        } else if p.is(i, "union") || p.is(i, "except") || p.is(i, "intersect") {
-            role = "union";
-            i += 1;
+        } else if p.is(i, "redefine") {
+            // REDEFINE ASSOCIATION source._x REDIRECTED TO y
+            i += 2;
+        } else if p.is(i, "association") || p.is(i, "composition") {
+            i = association(p, i, None, &mut d.associations);
+        } else if p.punct(i, "{") {
+            let close = p.close(i);
+            s.elements.extend(elements(
+                p,
+                i + 1,
+                close - 1,
+                of_select,
+                &mut d.associations,
+            ));
+            i = close;
+        } else if p.is(i, "where") {
+            let end = p.clause_end(i + 1, AFTER_WHERE);
+            // START WHERE of a hierarchy names its root nodes, it leaves
+            // out no rows
+            if !(i > 0 && p.is(i - 1, "start")) {
+                s.where_text = Some(p.text(i + 1, end));
+            }
+            i = end;
+        } else if p.is(i, "group") && p.is(i + 1, "by") {
+            let end = p.clause_end(i + 2, AFTER_GROUP_BY);
+            s.group_by_text = Some(p.text(i + 2, end));
+            i = end;
+        } else if p.is(i, "having") {
+            let end = p.clause_end(i + 1, AFTER_GROUP_BY);
+            s.having_text = Some(p.text(i + 1, end));
+            i = end;
+        } else if SET_OPERATORS.iter().any(|w| p.is(i, w)) {
+            let all = p.is(i + 1, "all");
+            let word = p.t[i].text.to_ascii_lowercase();
+            i += 1 + usize::from(all);
+            done.push(std::mem::replace(
+                &mut s,
+                select(&if all { word + " all" } else { word }),
+            ));
         } else {
+            open += i32::from(p.punct(i, "(")) - i32::from(p.punct(i, ")"));
             i += 1;
         }
     }
-    resolve_fields(&mut d);
-    d
+    done.push(s);
+    for s in &mut done {
+        resolve_fields(s, &d.associations);
+    }
+    let mut done = done.into_iter();
+    let Some(first) = done.next() else { return };
+    d.sources = first.sources;
+    d.elements = first.elements;
+    d.where_text = first.where_text;
+    d.group_by_text = first.group_by_text;
+    d.having_text = first.having_text;
+    d.branches = done.collect();
+    for s in d.branches.iter().flat_map(|b| &b.sources) {
+        let mut s = s.clone();
+        if s.role == "from" {
+            s.role = "union".to_string();
+        }
+        d.sources.push(s);
+    }
 }
 
 /// A join at `i`: its kind and where its data source starts.
@@ -499,21 +677,26 @@ fn join_at(p: &Parser, i: usize) -> Option<(String, usize)> {
 }
 
 /// A data source at `i`: name, parameters in parentheses, alias.
-fn source(p: &Parser, i: usize, role: &str, d: &mut m::CdsDefinition) -> usize {
+fn source(p: &Parser, i: usize, role: &str, sources: &mut Vec<m::CdsSource>) -> usize {
     let Some(name) = p.t.get(i).filter(|x| x.kind == Kind::Word) else {
         return i;
     };
     let mut j = i + 1;
-    if p.punct(j, "(") {
+    while p.punct(j, "(") || p.punct(j, "[") {
         j = p.close(j);
     }
-    let mut alias = None;
-    if p.is(j, "as") && p.t.get(j + 1).is_some_and(|x| x.kind == Kind::Word) {
-        alias = Some(p.t[j + 1].text.clone());
+    // a path as the source: `FROM I_Travel._Booking`, by the name it has
+    let mut text = name.text.to_ascii_uppercase();
+    while p.punct(j, ".") && p.t.get(j + 1).is_some_and(|x| x.kind == Kind::Word) {
+        text = format!("{text}.{}", p.t[j + 1].text.to_ascii_uppercase());
         j += 2;
+        while p.punct(j, "(") || p.punct(j, "[") {
+            j = p.close(j);
+        }
     }
-    d.sources.push(m::CdsSource {
-        name: name.text.to_ascii_uppercase(),
+    let (alias, j) = p.alias(j);
+    sources.push(m::CdsSource {
+        name: text,
         alias,
         role: role.to_string(),
         on: None,
@@ -523,7 +706,13 @@ fn source(p: &Parser, i: usize, role: &str, d: &mut m::CdsDefinition) -> usize {
 
 /// ASSOCIATION [card] TO [PARENT] target AS _x ON cond, COMPOSITION [card]
 /// OF target AS _x, and the newer ASSOCIATION OF EXACT ONE TO MANY target.
-fn association(p: &Parser, i: usize, d: &mut m::CdsDefinition) -> usize {
+/// `name` is that of an element defined as an association.
+fn association(
+    p: &Parser,
+    i: usize,
+    name: Option<&str>,
+    out: &mut Vec<m::CdsAssociation>,
+) -> usize {
     let composition = p.is(i, "composition");
     let mut j = i + 1;
     let mut cardinality = None;
@@ -546,6 +735,11 @@ fn association(p: &Parser, i: usize, d: &mut m::CdsDefinition) -> usize {
             j += 1;
         } else if x.kind == Kind::Word && skip.iter().any(|s| x.is(s)) {
             j += 1;
+        } else if x.punct("[") {
+            // OF [0..1] TO [0..*]
+            let close = p.close(j);
+            cardinality = Some(p.text(j, close).replace(' ', ""));
+            j = close;
         } else {
             break;
         }
@@ -554,18 +748,19 @@ fn association(p: &Parser, i: usize, d: &mut m::CdsDefinition) -> usize {
         return j;
     };
     j += 1;
-    let mut name = target.text.clone();
-    if p.is(j, "as") && p.t.get(j + 1).is_some_and(|x| x.kind == Kind::Word) {
-        name = p.t[j + 1].text.clone();
-        j += 2;
-    }
+    let (alias, next) = p.alias(j);
+    j = next;
+    let name = name
+        .map(str::to_string)
+        .or(alias)
+        .unwrap_or_else(|| target.text.clone());
     let mut on = None;
     if p.is(j, "on") {
         let end = p.clause_end(j + 1, CLAUSE_END);
         on = Some(p.text(j + 1, end));
         j = end;
     }
-    d.associations.push(m::CdsAssociation {
+    out.push(m::CdsAssociation {
         name,
         target: target.text.to_ascii_uppercase(),
         cardinality,
@@ -576,15 +771,23 @@ fn association(p: &Parser, i: usize, d: &mut m::CdsDefinition) -> usize {
 }
 
 /// The elements between `from` and `to`, split at top level commas and
-/// semicolons.
-fn elements(p: &Parser, from: usize, to: usize, d: &mut m::CdsDefinition) {
+/// semicolons: those of a select, or the fields of an entity. Associations
+/// defined as elements go to `associations`.
+fn elements(
+    p: &Parser,
+    from: usize,
+    to: usize,
+    of_select: bool,
+    associations: &mut Vec<m::CdsAssociation>,
+) -> Vec<m::CdsElement> {
+    let mut out = Vec::new();
     let mut start = from;
     let mut j = from;
     while j <= to {
         // fields of entities and table functions end with ';'
         let end_here = j == to || p.punct(j, ",") || p.punct(j, ";");
         if end_here {
-            element(p, start, j, d);
+            out.extend(element(p, start, j, of_select, associations));
             start = j + 1;
             j += 1;
             continue;
@@ -599,64 +802,112 @@ fn elements(p: &Parser, from: usize, to: usize, d: &mut m::CdsDefinition) {
         }
         j += 1;
     }
+    out
 }
 
-fn element(p: &Parser, from: usize, to: usize, d: &mut m::CdsDefinition) {
+fn element(
+    p: &Parser,
+    from: usize,
+    to: usize,
+    of_select: bool,
+    associations: &mut Vec<m::CdsAssociation>,
+) -> Option<m::CdsElement> {
     let mut i = from;
     while i < to && p.punct(i, "@") {
         i = p.annotation(i).2;
     }
-    let mut key = false;
-    while i < to && (p.is(i, "key") || p.is(i, "virtual")) {
+    let (mut key, mut is_virtual) = (false, false);
+    while i + 1 < to && (p.is(i, "key") || p.is(i, "virtual")) {
         key |= p.is(i, "key");
+        is_virtual |= p.is(i, "virtual");
         i += 1;
     }
     if i >= to {
-        return;
+        return None;
     }
     // trailing annotations `@<...`
     let mut end = to;
     if let Some(k) = (i..to).find(|k| p.punct(*k, "@")) {
         end = k;
     }
-    // name : type, or _assoc : redirected to x
-    if p.punct(i + 1, ":") && p.t[i].kind == Kind::Word {
-        let assoc = p.is(i + 2, "redirected") || p.is(i + 2, "association");
-        d.elements.push(m::CdsElement {
-            name: p.t[i].text.clone(),
+    // elements of an aspect, or of the extensions: no field of a source
+    let include = p.is(i, "include") && p.t.get(i + 1).is_some_and(|x| x.kind == Kind::Word);
+    if include && !p.is(i + 1, "as") || p.is(i, "$extension") {
+        return Some(m::CdsElement {
+            name: p.t[if include { i + 1 } else { i }].text.clone(),
             key,
-            text: p.text(i + 2, end),
+            text: p.text(i, end),
             fields: Vec::new(),
-            association: assoc,
+            association: false,
         });
-        return;
+    }
+    // `name : type`, `_x : redirected to y`, `field : localized`
+    let mut expr_end = end;
+    let mut association_element = false;
+    let mut suffix = None;
+    if let Some(colon) = suffix_colon(p, i, end) {
+        expr_end = colon;
+        let defines = p.is(colon + 1, "association") || p.is(colon + 1, "composition");
+        association_element = defines || p.is(colon + 1, "redirected");
+        let typed = is_virtual || !of_select;
+        if association_element || typed {
+            suffix = Some(p.text(colon + 1, end));
+        }
+        if defines {
+            association(p, colon + 1, Some(&p.t[colon - 1].text), associations);
+        }
     }
     // expression [AS alias]
     let mut alias = None;
-    let mut expr_end = end;
-    if end >= i + 2
-        && p.is(end - 2, "as")
-        && p.t[end - 1].kind == Kind::Word
-        && depth_at(p, i, end - 2) == 0
+    if expr_end >= i + 2
+        && p.is(expr_end - 2, "as")
+        && p.t[expr_end - 1].kind == Kind::Word
+        && depth_at(p, i, expr_end - 2) == 0
     {
-        alias = Some(p.t[end - 1].text.clone());
-        expr_end = end - 2;
+        alias = Some(p.t[expr_end - 1].text.clone());
+        expr_end -= 2;
     }
     let text = p.text(i, expr_end);
     let paths = paths(p, i, expr_end);
-    let name = alias.clone().unwrap_or_else(|| {
+    let name = alias.unwrap_or_else(|| {
         paths
             .last()
             .map(|x| x.rsplit('.').next().unwrap_or(x).to_string())
             .unwrap_or_else(|| text.clone())
     });
-    d.elements.push(m::CdsElement {
+    Some(m::CdsElement {
         name,
         key,
-        text,
-        fields: paths,
-        association: false,
-    });
+        fields: if suffix.is_some() { Vec::new() } else { paths },
+        text: suffix.unwrap_or(text),
+        association: association_element,
+    })
+}
+
+/// The colon after `field`, `source.field` or `expression AS alias` at `i`;
+/// not the one of a parameter, like in `case :p when`.
+fn suffix_colon(p: &Parser, i: usize, end: usize) -> Option<usize> {
+    let word = |i: usize| p.t.get(i).is_some_and(|x| x.kind == Kind::Word);
+    let mut j = i;
+    while j < end {
+        if p.punct(j, "(") || p.punct(j, "[") {
+            j = p.close(j);
+            continue;
+        }
+        if p.punct(j, ":") && j > i && word(j - 1) {
+            let path = (i..j).all(|k| {
+                if (k - i).is_multiple_of(2) {
+                    word(k)
+                } else {
+                    p.punct(k, ".")
+                }
+            });
+            let alias = j >= i + 2 && p.is(j - 2, "as");
+            return (alias || path && !p.is(i, "case")).then_some(j);
+        }
+        j += 1;
+    }
+    None
 }
 
 /// Bracket depth of `at` counted from `from`.
@@ -679,46 +930,69 @@ const EXPRESSION_WORDS: &[&str] = &[
 ];
 
 /// The fields an expression reads, as written: `alias.field`, `field`,
-/// `_assoc.field`, `$parameters.p`.
+/// `_assoc.field`, `$parameters.p`, also for `:p`.
 fn paths(p: &Parser, from: usize, to: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    let mut add = |path: String| {
+        if !out.contains(&path) {
+            out.push(path);
+        }
+    };
+    let word = |i: usize| p.t.get(i).is_some_and(|x| x.kind == Kind::Word);
+    let keyword = |i: usize| EXPRESSION_WORDS.iter().any(|w| p.is(i, w));
     let mut j = from;
     while j < to {
         let x = &p.t[j];
         // CAST( x AS type ): the type is no field
         if x.is("as") {
             while j < to && !p.punct(j, ")") {
-                j += 1;
+                j = if p.punct(j, "(") { p.close(j) } else { j + 1 };
             }
             continue;
         }
-        if x.kind != Kind::Word
-            || x.text.starts_with('#')
-            || EXPRESSION_WORDS.iter().any(|w| x.is(w))
-            || p.punct(j + 1, "(")
-        {
+        if x.punct(":") {
+            // `:p`, but in `name : value` the value
+            let named = j > from && word(j - 1) && !keyword(j - 1);
+            if !named && word(j + 1) {
+                add(format!("$parameters.{}", p.t[j + 1].text));
+                j += 1;
+            }
+            j += 1;
+            continue;
+        }
+        // the name of an argument: `amount => x`, `( p_lang : x )`
+        let argument = p.punct(j + 1, "=>")
+            || p.punct(j + 1, ":") && j > from && (p.punct(j - 1, "(") || p.punct(j - 1, ","));
+        if x.kind != Kind::Word || x.text.starts_with('#') || keyword(j) || argument {
             j += 1;
             continue;
         }
         let mut path = x.text.clone();
         let mut k = j + 1;
-        while p.punct(k, ".") && p.t.get(k + 1).is_some_and(|n| n.kind == Kind::Word) {
-            path.push('.');
-            path.push_str(&p.t[k + 1].text);
-            k += 2;
-        }
-        // a filter or parameters of a path: _assoc[...].field
-        while p.punct(k, "[") {
-            k = p.close(k);
-            while p.punct(k, ".") && p.t.get(k + 1).is_some_and(|n| n.kind == Kind::Word) {
-                path.push('.');
-                path.push_str(&p.t[k + 1].text);
-                k += 2;
+        loop {
+            // a filter or parameters of a path: `_x[ ... ].field`,
+            // `_x( p : 1 ).field`
+            let mut next = k;
+            while p.punct(next, "[") || p.punct(next, "(") {
+                next = p.close(next);
             }
+            if !p.punct(next, ".") || !word(next + 1) {
+                // a filter without a field after it: an association
+                if p.punct(k, "[") {
+                    k = p.close(k);
+                }
+                break;
+            }
+            path.push('.');
+            path.push_str(&p.t[next + 1].text);
+            k = next + 2;
         }
-        // a typed literal like abap.int4'1'
-        if !p.t.get(k).is_some_and(|n| n.kind == Kind::Text) && !out.contains(&path) {
-            out.push(path);
+        // a function, a typed literal like abap.int4'1', an enumerated
+        // constant
+        let function = p.punct(k, "(");
+        let literal = p.t.get(k).is_some_and(|n| n.kind == Kind::Text);
+        if !function && !literal && !path.contains('#') {
+            add(path);
         }
         j = k;
     }
@@ -726,26 +1000,23 @@ fn paths(p: &Parser, from: usize, to: usize) -> Vec<String> {
 }
 
 /// Fields as `SOURCE.FIELD`: aliases resolved, unqualified fields given the
-/// only source of the view.
-fn resolve_fields(d: &mut m::CdsDefinition) {
-    let main: Vec<&m::CdsSource> = d.sources.iter().filter(|s| s.role != "union").collect();
+/// only source of the select.
+fn resolve_fields(s: &mut m::CdsBranch, associations: &[m::CdsAssociation]) {
+    // the fields of an extension are those of the sources of the view
+    // extended, which are not known here
+    let sources: Vec<&m::CdsSource> = s.sources.iter().filter(|s| s.role != "extended").collect();
     let lookup = |first: &str| -> Option<String> {
-        main.iter()
-            .find(|s| {
-                s.alias
-                    .as_deref()
-                    .is_some_and(|a| a.eq_ignore_ascii_case(first))
-                    || s.name.eq_ignore_ascii_case(first)
-            })
+        let by_alias = sources.iter().find(|s| {
+            s.alias
+                .as_deref()
+                .is_some_and(|a| a.eq_ignore_ascii_case(first))
+        });
+        by_alias
+            .or_else(|| sources.iter().find(|s| s.name.eq_ignore_ascii_case(first)))
             .map(|s| s.name.clone())
     };
-    let assocs: Vec<String> = d
-        .associations
-        .iter()
-        .map(|a| a.name.to_ascii_uppercase())
-        .collect();
-    let single = (main.len() == 1).then(|| main[0].name.clone());
-    for e in &mut d.elements {
+    let single = (sources.len() == 1).then(|| sources[0].name.clone());
+    for e in &mut s.elements {
         let mut fields = Vec::new();
         for path in &e.fields {
             let upper = path.to_ascii_uppercase();
@@ -754,7 +1025,10 @@ fn resolve_fields(d: &mut m::CdsDefinition) {
                     Some(s) => format!("{s}.{rest}"),
                     None => upper.clone(),
                 },
-                None if assocs.contains(&upper) => {
+                None if associations
+                    .iter()
+                    .any(|a| a.name.eq_ignore_ascii_case(&upper)) =>
+                {
                     e.association = true;
                     upper.clone()
                 }
@@ -1012,5 +1286,300 @@ define table function zdemo_tf
             ]
         );
         assert!(d.elements[2].association && d.elements[3].association);
+    }
+
+    fn elements_of(elements: &[m::CdsElement]) -> Vec<(&str, Vec<&str>)> {
+        elements
+            .iter()
+            .map(|e| {
+                (
+                    e.name.as_str(),
+                    e.fields.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_select_of_a_union_has_its_own_clauses() {
+        let d = parse(
+            "define view entity zall as select from zopen as o
+{ key o.id, o.amount as Amount, 'O' as Kind }
+where o.state = 'A'
+union all select from zdone as d
+  left outer join zitem as i on i.id = d.id
+{ key d.id, sum( i.value ) as Amount, 'D' as Kind }
+where d.state = 'B' group by d.id having sum( i.value ) > 0
+except select distinct from zgone { key id, amount as Amount, kind as Kind }",
+        );
+        assert_eq!(d.error, None);
+        assert_eq!(d.where_text.as_deref(), Some("o.state = 'A'"));
+        assert_eq!((&d.group_by_text, &d.having_text), (&None, &None));
+        assert_eq!(
+            elements_of(&d.elements)[1],
+            ("Amount", vec!["ZOPEN.AMOUNT"])
+        );
+        let [all, except] = &d.branches[..] else {
+            panic!("{:?}", d.branches)
+        };
+        assert_eq!((all.operator.as_str(), all.depth), ("union all", 0));
+        assert_eq!(all.where_text.as_deref(), Some("d.state = 'B'"));
+        assert_eq!(all.group_by_text.as_deref(), Some("d.id"));
+        assert_eq!(all.having_text.as_deref(), Some("sum( i.value ) > 0"));
+        assert_eq!(
+            elements_of(&all.elements),
+            [
+                ("id", vec!["ZDONE.ID"]),
+                ("Amount", vec!["ZITEM.VALUE"]),
+                ("Kind", vec![])
+            ]
+        );
+        assert_eq!(all.sources[1].on.as_deref(), Some("i.id = d.id"));
+        assert_eq!(except.operator, "except");
+        assert_eq!(
+            elements_of(&except.elements)[1],
+            ("Amount", vec!["ZGONE.AMOUNT"])
+        );
+        // the definition names the sources of all selects
+        let sources: Vec<(&str, &str)> = d
+            .sources
+            .iter()
+            .map(|s| (s.name.as_str(), s.role.as_str()))
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                ("ZOPEN", "from"),
+                ("ZDONE", "union"),
+                ("ZITEM", "left outer join"),
+                ("ZGONE", "union")
+            ]
+        );
+    }
+
+    #[test]
+    fn selects_in_parentheses() {
+        let depths = |src: &str| -> Vec<(String, u32)> {
+            let d = parse(src);
+            assert_eq!(d.error, None, "{src}");
+            d.branches
+                .iter()
+                .map(|b| (b.operator.clone(), b.depth))
+                .collect()
+        };
+        let op = |o: &str, n| (o.to_string(), n);
+        // a - ( b - c ) is not a - b - c
+        assert_eq!(
+            depths(
+                "define view entity z as select from a { x } where x = 1
+except ( select from b { x } where x = 2 except select from c { x } where x = 3 )"
+            ),
+            [op("except", 1), op("except", 1)]
+        );
+        assert_eq!(
+            depths(
+                "define view entity z as ( select from a { x } union select from b { x } )
+except select from c { x }"
+            ),
+            [op("union", 0), op("except", 0)]
+        );
+        let d = parse(
+            "define view entity z as select from a { x }
+union ( select from b { x } where x = 2 )",
+        );
+        assert_eq!(d.branches[0].where_text.as_deref(), Some("x = 2"));
+    }
+
+    #[test]
+    fn annotations_without_a_value() {
+        let d = parse(
+            "@AbapCatalog.sqlViewName: 'ZV'
+@VDM.private
+define view zv as select from ztab
+{
+  @UI.hidden
+  key id,
+  @Semantics.amount
+  @DefaultAggregation: #SUM
+  value,
+  @Offset: -1 other
+}",
+        );
+        assert_eq!(
+            (d.kind.as_str(), d.name.as_str(), d.sql_view.as_deref()),
+            ("view", "zv", Some("ZV"))
+        );
+        assert_eq!(
+            elements_of(&d.elements),
+            [
+                ("id", vec!["ZTAB.ID"]),
+                ("value", vec!["ZTAB.VALUE"]),
+                ("other", vec!["ZTAB.OTHER"])
+            ]
+        );
+        assert!(d.elements[0].key);
+    }
+
+    #[test]
+    fn definitions_without_define() {
+        for (src, kind) in [
+            ("view zv as select from t { a }", "view"),
+            (
+                "@X: 'define' root view entity zv as select from t { a }",
+                "root view entity",
+            ),
+            (
+                "define writable view entity zv as select from t { a }",
+                "writable view entity",
+            ),
+            ("abstract entity zv { a : abap.int4; }", "abstract entity"),
+            (
+                "define external entity zv external name X { a : abap.int4 external name Y; }",
+                "external entity",
+            ),
+            // no-break spaces
+            ("define\u{a0}view zv as select\u{a0}from t { a }", "view"),
+        ] {
+            let d = parse(src);
+            assert_eq!((d.kind.as_str(), d.name.as_str()), (kind, "zv"), "{src}");
+            assert_eq!(d.elements.len(), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn joins_in_parentheses_and_aliases_without_as() {
+        let d = parse(
+            "define view zv as select from a x
+inner join ( b y inner join c on y.k = c.k ) on x.k = y.k
+{ x.f, y.g, c.h }",
+        );
+        assert_eq!(d.error, None);
+        let sources: Vec<(&str, Option<&str>, Option<&str>)> = d
+            .sources
+            .iter()
+            .map(|s| (s.name.as_str(), s.alias.as_deref(), s.on.as_deref()))
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                ("A", Some("x"), None),
+                ("B", Some("y"), Some("x.k = y.k")),
+                ("C", None, Some("y.k = c.k"))
+            ]
+        );
+        assert_eq!(
+            elements_of(&d.elements),
+            [("f", vec!["A.F"]), ("g", vec!["B.G"]), ("h", vec!["C.H"])]
+        );
+        // in a view entity the alias needs AS
+        let e = parse("define view entity zv as select from ( a x cross join b as y ) { x.f }");
+        assert_eq!(e.error.unwrap().text, "x");
+        let e = parse("define view entity zv as select from ( a as x cross join b as y ) { x.f }");
+        assert_eq!(e.error, None);
+    }
+
+    #[test]
+    fn what_is_no_field_of_an_expression() {
+        let d = parse(
+            "define view zv with parameters p_lang : abap.lang, p_unit : abap.unit
+as select from ztab association [0..1] to ztext as _t on _t.id = ztab.id
+{
+  :p_lang as Lang,
+  case :p_lang when 'E' then a else b end as Text,
+  unit_conversion( quantity => qty, source_unit => unit, target_unit => :p_unit ) as Conv,
+  _t( p_l : :p_lang )[ 1: spras = 'E' ].name as Name,
+  cast( c as abap.dec( 5, 2 ) preserving type ) as Number,
+  count( * ) as Lines,
+  sum( 1 ) as Ones
+}",
+        );
+        assert_eq!(d.error, None);
+        assert_eq!(
+            elements_of(&d.elements),
+            [
+                ("Lang", vec!["$PARAMETERS.P_LANG"]),
+                ("Text", vec!["$PARAMETERS.P_LANG", "ZTAB.A", "ZTAB.B"]),
+                ("Conv", vec!["ZTAB.QTY", "ZTAB.UNIT", "$PARAMETERS.P_UNIT"]),
+                ("Name", vec!["_T.NAME"]),
+                ("Number", vec!["ZTAB.C"]),
+                ("Lines", vec![]),
+                ("Ones", vec![])
+            ]
+        );
+    }
+
+    #[test]
+    fn redirected_localized_and_defined_associations() {
+        let d = parse(
+            "extend view entity ZC_Agency with
+{
+  Agency._Review : redirected to composition child ZC_Review,
+  Agency.Phone as AgencyPhone
+}",
+        );
+        assert_eq!(d.sources[0].role, "extended");
+        assert_eq!(
+            elements_of(&d.elements),
+            [("_Review", vec![]), ("AgencyPhone", vec!["AGENCY.PHONE"])]
+        );
+        assert!(d.elements[0].association);
+        assert_eq!(
+            d.elements[0].text,
+            "redirected to composition child ZC_Review"
+        );
+
+        let d = parse(
+            "define view entity zc as projection on zi
+{ key Id, cast( _Text.Name as zname ) as Name : localized, virtual Extra : abap.char(1) }",
+        );
+        assert_eq!(
+            elements_of(&d.elements),
+            [
+                ("Id", vec!["ZI.ID"]),
+                ("Name", vec!["_TEXT.NAME"]),
+                ("Extra", vec![])
+            ]
+        );
+        assert_eq!(d.elements[2].text, "abap.char(1)");
+
+        let d = parse(
+            "define custom entity zcust { key id : abap.int4;
+  _Item : composition [0..*] of ZItem; }",
+        );
+        assert!(d.elements[1].association);
+        let a = &d.associations[0];
+        assert_eq!(
+            (a.name.as_str(), a.target.as_str(), a.cardinality.as_deref()),
+            ("_Item", "ZITEM", Some("[0..*]"))
+        );
+    }
+
+    #[test]
+    fn extension_of_a_view_with_union() {
+        let d =
+            parse("extend view zu with zu_ext { c as c3 } union { f as c3 } union all { k as c3 }");
+        // the sources are those of the view extended, not known here
+        assert_eq!(elements_of(&d.elements), [("c3", vec!["C"])]);
+        let operators: Vec<&str> = d.branches.iter().map(|b| b.operator.as_str()).collect();
+        assert_eq!(operators, ["union", "union all"]);
+        assert_eq!(elements_of(&d.branches[0].elements), [("c3", vec!["F"])]);
+        assert_eq!(elements_of(&d.branches[1].elements), [("c3", vec!["K"])]);
+    }
+
+    #[test]
+    fn names_after_the_view_and_a_select_list_before_from() {
+        let d = parse("define view zv( x, y ) as select from t { a, b }");
+        assert_eq!(
+            elements_of(&d.elements),
+            [("x", vec!["T.A"]), ("y", vec!["T.B"])]
+        );
+        let d = parse(
+            "define view zv as select distinct a, @X.y: { z: 1 } t.b as c from t where a = 1",
+        );
+        assert_eq!(
+            elements_of(&d.elements),
+            [("a", vec!["T.A"]), ("c", vec!["T.B"])]
+        );
+        assert_eq!(d.where_text.as_deref(), Some("a = 1"));
     }
 }

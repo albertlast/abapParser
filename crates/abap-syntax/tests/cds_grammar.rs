@@ -33,12 +33,9 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Every source in `dir` that the grammar rejects, with where.
-fn rejected(dir: &Path) -> (usize, Vec<String>) {
-    let mut paths = Vec::new();
-    files(dir, &mut paths);
+fn rejected_of(paths: &[PathBuf]) -> Vec<String> {
     let mut wrong = Vec::new();
-    for path in &paths {
+    for path in paths {
         let text = std::fs::read_to_string(path).unwrap();
         if let Some(e) = syntax_error(&text) {
             wrong.push(format!(
@@ -50,6 +47,23 @@ fn rejected(dir: &Path) -> (usize, Vec<String>) {
             ));
         }
     }
+    wrong
+}
+
+/// Every source in `dir` that the grammar rejects, with where.
+fn rejected(dir: &Path) -> (usize, Vec<String>) {
+    let mut paths = Vec::new();
+    files(dir, &mut paths);
+    // an SAP system has over 12,000: several threads share them
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let part = paths.len().div_ceil(threads).max(1);
+    let wrong = std::thread::scope(|scope| {
+        let parts: Vec<_> = paths
+            .chunks(part)
+            .map(|paths| scope.spawn(move || rejected_of(paths)))
+            .collect();
+        parts.into_iter().flat_map(|p| p.join().unwrap()).collect()
+    });
     (paths.len(), wrong)
 }
 
