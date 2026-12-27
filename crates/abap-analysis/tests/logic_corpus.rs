@@ -25,7 +25,7 @@ fn corpus_object_logic() {
     let list = std::fs::read_to_string(root.join("tests/corpus/corpora.txt")).unwrap();
     let (mut procedures, mut effects, mut via, mut database, mut globals, mut tables) =
         (0, 0, 0, 0, 0, 0);
-    let (mut inputs, mut through) = (0, 0);
+    let (mut inputs, mut through, mut complete) = (0, 0, 0);
     // characters of symbols and logic as JSON and as text
     let (mut json, mut texts) = ([0usize; 2], [0usize; 2]);
     let mut slowest = (std::time::Duration::ZERO, String::new());
@@ -61,6 +61,21 @@ fn corpus_object_logic() {
                 slowest = (elapsed, r.to_string());
             }
             assert!(l.errors.is_empty(), "{r}: {:?}", l.errors);
+            // effects said to be complete without following calls into
+            // other objects stay the same when they are followed
+            for (near, far) in workspace.logic(r, 0).procedures.iter().zip(&l.procedures) {
+                assert_eq!(near.block, far.block, "{r}");
+                if near.not_followed.is_empty() && near.incomplete_through.is_empty() {
+                    complete += 1;
+                    let names = |p: &m::Procedure| -> Vec<(String, m::DataScope)> {
+                        p.effects
+                            .iter()
+                            .map(|e| (e.name.clone(), e.scope))
+                            .collect()
+                    };
+                    assert_eq!(names(near), names(far), "{r}: {:?}", near.block);
+                }
+            }
             if let Some(o) = workspace.object(r) {
                 json[0] += serde_json::to_string(&o.symbols).unwrap().len();
                 texts[0] += text::symbols(&o.symbols).len();
@@ -92,7 +107,8 @@ fn corpus_object_logic() {
         println!("{dir}: {} objects", roots.len());
     }
     println!(
-        "all: {procedures} procedures, {effects} effects, {via} through calls, \
+        "all: {procedures} procedures, {complete} complete without other \
+         objects, {effects} effects, {via} through calls, \
          {database} on database tables, {:.2} inputs per effect; {tables} table \
          accesses, {globals} global data accesses, {through} writes through field \
          symbols and references; {:.2?}, slowest {:.2?} {}",

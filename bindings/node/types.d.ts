@@ -684,10 +684,15 @@ export interface Position {
 export interface Procedure {
   block: BlockRef;
   body: Step[];
+  /** what it writes, as far as its calls were followed: complete when `not_followed` and `incomplete_through` are empty */
   effects: Effect[];
   flow: FlowEdge[];
+  /** procedures it calls whose effects are not complete: they, or procedures they call, have calls not followed, or call back to a procedure being analyzed */
+  incomplete_through?: BlockRef[];
   /** data declared in the procedure, lower case */
   locals: string[];
+  /** calls of the procedure itself that were not followed, with the reason; lock modules are left out, their effect is the lock */
+  not_followed?: UnfollowedCall[];
   parameters: ProcedureParameter[];
   span: Span;
   /** the source it is in, like `PROG:ZREPORT_F01`; for objects loaded through a workspace */
@@ -825,7 +830,25 @@ export interface Typing {
 
 export type TypingKind = "type" | "like" | "type_ref_to" | "like_ref_to" | "table" | "range" | "line_of" | "structure" | "for";
 
+/** A target of calls the logic did not follow: what it reads and writes is not in the steps and effects of the caller. */
+export interface UnfollowedCall {
+  /** class or interface of a method or constructor, when known; for a call through an interface the implementing class not followed */
+  class?: string;
+  /** `=>`, a static method */
+  is_static: boolean;
+  kind: CallKind;
+  /** as in the calls; for dynamic calls the operand as written */
+  name: string;
+  /** program of `PERFORM ... IN PROGRAM` */
+  program?: string;
+  reason: Unresolved;
+  /** receiver as written, when its class is not known */
+  receiver?: string;
+  /** the steps calling it */
+  statements: number[];
+}
+
 /** Why the target of a call was not found. */
-export type Unresolved = "dynamic" | "unknown_type" | "missing" | "lookup_failed" | "hierarchy_incomplete" | "not_followed" | "limit" | "cancelled" | "not_loaded";
+export type Unresolved = "dynamic" | "unknown_type" | "missing" | "lookup_failed" | "hierarchy_incomplete" | "not_followed" | "limit" | "cancelled" | "not_loaded" | "depth" | "too_many";
 
 export type Visibility = "public" | "protected" | "private";

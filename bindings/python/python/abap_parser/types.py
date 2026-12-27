@@ -38,7 +38,7 @@ Store = Literal["memory", "parameter", "file", "shared_buffer", "shared_memory",
 
 TypingKind = Literal["type", "like", "type_ref_to", "like_ref_to", "table", "range", "line_of", "structure", "for"]
 
-Unresolved = Literal["dynamic", "unknown_type", "missing", "lookup_failed", "hierarchy_incomplete", "not_followed", "limit", "cancelled", "not_loaded"]
+Unresolved = Literal["dynamic", "unknown_type", "missing", "lookup_failed", "hierarchy_incomplete", "not_followed", "limit", "cancelled", "not_loaded", "depth", "too_many"]
 """Why the target of a call was not found."""
 
 Visibility = Literal["public", "protected", "private"]
@@ -754,6 +754,7 @@ class _ProcedureRequired(TypedDict):
     block: BlockRef
     body: List[Step]
     effects: List[Effect]
+    """what it writes, as far as its calls were followed: complete when `not_followed` and `incomplete_through` are empty"""
     flow: List[FlowEdge]
     locals: List[str]
     """data declared in the procedure, lower case"""
@@ -763,6 +764,10 @@ class _ProcedureRequired(TypedDict):
 
 class Procedure(_ProcedureRequired, total=False):
     """The logic of a method, form, function module, dialog module or event block, or of the statements of a program outside of them."""
+    incomplete_through: List[BlockRef]
+    """procedures it calls whose effects are not complete: they, or procedures they call, have calls not followed, or call back to a procedure being analyzed"""
+    not_followed: List[UnfollowedCall]
+    """calls of the procedure itself that were not followed, with the reason; lock modules are left out, their effect is the lock"""
     unit: str
     """the source it is in, like `PROG:ZREPORT_F01`; for objects loaded through a workspace"""
 
@@ -906,3 +911,13 @@ class Typing(_TypingRequired, total=False):
     name: str
     """Referenced type or data object; for tables the line type."""
     table: TableTyping
+
+
+_UnfollowedCallRequired = TypedDict("_UnfollowedCallRequired", {"is_static": "bool", "kind": "CallKind", "name": "str", "reason": "Unresolved", "statements": "List[int]"})
+
+
+_UnfollowedCallOptional = TypedDict("_UnfollowedCallOptional", {"class": "str", "program": "str", "receiver": "str"}, total=False)
+
+
+class UnfollowedCall(_UnfollowedCallRequired, _UnfollowedCallOptional):
+    """A target of calls the logic did not follow: what it reads and writes is not in the steps and effects of the caller."""

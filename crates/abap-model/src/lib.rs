@@ -776,8 +776,15 @@ pub enum Unresolved {
     Limit,
     /// the target was not loaded: the analysis was cancelled
     Cancelled,
-    /// a transaction or transformation, which is not analyzed
+    /// a transaction or transformation, which is not analyzed; in the logic
+    /// also a screen
     NotLoaded,
+    /// only in the logic: the target is in another object, beyond the depth
+    /// followed; without a workspace, in no other source at all
+    Depth,
+    /// only in the logic: too many classes implement or redefine the method
+    /// to tell which one runs
+    TooMany,
 }
 
 /// An object not loaded on purpose.
@@ -1259,6 +1266,30 @@ pub struct Effect {
     pub via: Vec<BlockRef>,
 }
 
+/// A target of calls the logic did not follow: what it reads and writes is
+/// not in the steps and effects of the caller.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UnfollowedCall {
+    pub kind: CallKind,
+    /// as in the calls; for dynamic calls the operand as written
+    pub name: String,
+    /// class or interface of a method or constructor, when known; for a call
+    /// through an interface the implementing class not followed
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub class: Option<String>,
+    /// program of `PERFORM ... IN PROGRAM`
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub program: Option<String>,
+    /// receiver as written, when its class is not known
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub receiver: Option<String>,
+    /// `=>`, a static method
+    pub is_static: bool,
+    pub reason: Unresolved,
+    /// the steps calling it
+    pub statements: Vec<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProcedureParameter {
     /// lower case
@@ -1281,7 +1312,18 @@ pub struct Procedure {
     pub locals: Vec<String>,
     pub body: Vec<Step>,
     pub flow: Vec<FlowEdge>,
+    /// what it writes, as far as its calls were followed: complete when
+    /// `not_followed` and `incomplete_through` are empty
     pub effects: Vec<Effect>,
+    /// calls of the procedure itself that were not followed, with the
+    /// reason; lock modules are left out, their effect is the lock
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub not_followed: Vec<UnfollowedCall>,
+    /// procedures it calls whose effects are not complete: they, or
+    /// procedures they call, have calls not followed, or call back to a
+    /// procedure being analyzed
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub incomplete_through: Vec<BlockRef>,
 }
 
 /// Control flow, conditions and data flow of the procedures of a file, or
