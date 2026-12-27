@@ -549,6 +549,14 @@ fn filter_procedures(logic: &mut m::FileLogic, args: &Value) {
                     .is_some_and(|x| x.eq_ignore_ascii_case(c))
             })
     });
+    // only the views these procedures access
+    let mut tables = std::collections::HashSet::new();
+    let mut todo: Vec<&m::Step> = logic.procedures.iter().flat_map(|p| &p.body).collect();
+    while let Some(s) = todo.pop() {
+        tables.extend(s.tables.iter().map(|t| t.name.as_str()));
+        todo.extend(&s.children);
+    }
+    logic.views.retain(|v| tables.contains(v.name.as_str()));
 }
 
 fn logic_answer(logic: &m::FileLogic, detail: Detail) -> String {
@@ -658,7 +666,7 @@ fn tools() -> Value {
         {
             "name": "get_logic",
             "title": "What procedures do",
-            "description": "Per procedure (method, form, function module): parameters and effects, i.e. the data, parameters and database tables written, by which statements, under which conditions, from which inputs; effects of called procedures included, for instance methods also their redefinitions in subclasses. 'calls not followed' names the calls whose effects are missing from the answer: those into other objects are followed with a greater depth. detail=full gives every statement with conditions, data read and written, and the control flow.",
+            "description": "Per procedure (method, form, function module): parameters and effects, i.e. the data, parameters and database tables written, by which statements, under which conditions, from which inputs; effects of called procedures included, for instance methods also their redefinitions in subclasses. The lines 'view X reads ...' at the top give the database tables behind the views (CDS or SE11) the code reads. 'calls not followed' names the calls whose effects are missing from the answer: those into other objects are followed with a greater depth. detail=full gives every statement with conditions, data read and written, and the control flow.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -129,6 +129,7 @@ pub(crate) fn empty_access(kind: K) -> m::DbAccess {
         joins: Vec::new(),
         conditions: Vec::new(),
         where_text: None,
+        association_paths: Vec::new(),
         group_by: Vec::new(),
         having: Vec::new(),
         order_by: Vec::new(),
@@ -167,6 +168,8 @@ struct Query {
     joins: Vec<m::DbJoin>,
     conditions: Vec<m::DbCondition>,
     where_text: Option<String>,
+    /// the qualifier of each until `resolve`
+    paths: Vec<m::DbAssociationPath>,
     group_by: Vec<m::DbColumn>,
     having: Vec<m::DbCondition>,
     order_by: Vec<String>,
@@ -457,6 +460,7 @@ impl<'a> Parser<'a> {
             q.set_operation = true;
             q.tables.extend(other.tables);
             q.joins.extend(other.joins);
+            q.paths.extend(other.paths);
             q.conditions.extend(other.conditions);
             q.target = q.target.or(other.target);
             q.dynamic |= other.dynamic;
@@ -505,10 +509,12 @@ impl<'a> Parser<'a> {
             let cte_tables = std::mem::take(&mut q.tables);
             let cte_conditions = std::mem::take(&mut q.conditions);
             let cte_joins = std::mem::take(&mut q.joins);
+            let cte_paths = std::mem::take(&mut q.paths);
             q = main;
             q.tables.extend(cte_tables);
             q.conditions.extend(cte_conditions);
             q.joins.extend(cte_joins);
+            q.paths.extend(cte_paths);
         }
         q
     }
@@ -604,7 +610,11 @@ impl<'a> Parser<'a> {
         if clauses.iter().all(|c| c.0 != Clause::Fields) {
             q.fields = self.select_list(list_start, list_end, &mut q.dynamic);
         }
+        let own = self.association_paths(start, set_rest.unwrap_or(end));
+        // those of subqueries are resolved
+        let merged = std::mem::replace(&mut q.paths, own);
         resolve(&mut q);
+        q.paths.extend(merged);
 
         if let Some(rest) = set_rest {
             // UNION [ALL|DISTINCT] SELECT ... or ( SELECT ... )
@@ -616,6 +626,7 @@ impl<'a> Parser<'a> {
             q.set_operation = true;
             q.tables.extend(other.tables);
             q.joins.extend(other.joins);
+            q.paths.extend(other.paths);
             q.conditions.extend(other.conditions);
             q.target = q.target.or(other.target);
             q.dynamic |= other.dynamic;
@@ -638,6 +649,7 @@ impl<'a> Parser<'a> {
             q.joins.push(j);
         }
         q.dynamic |= sub.dynamic;
+        q.paths.extend(sub.paths);
         sub.conditions
     }
 
@@ -701,6 +713,59 @@ impl<'a> Parser<'a> {
             .collect()
     }
 
+    /// The associations of the path that starts at `i` with `\_a`, and the
+    /// index after them: `\_a\_b` of `\_a[ filter ]\_b( p = 1 )-field`.
+    fn associations(&self, i: usize, e: usize) -> (String, usize) {
+        let mut path = String::new();
+        let mut j = i;
+        while j < e && self.t[j].text.starts_with('\\') && (j == i || !self.t[j].ws_before) {
+            path.push_str(&self.t[j].text);
+            j += 1;
+            while j < e && self.is_open(j) && !self.t[j].ws_before {
+                j = self.close(j, e) + 1;
+            }
+        }
+        (path, j)
+    }
+
+    /// The path expressions of a query, with the qualifier in `table`;
+    /// without those of subqueries and of data sources.
+    fn association_paths(&self, s: usize, e: usize) -> Vec<m::DbAssociationPath> {
+        let mut out = Vec::new();
+        let mut i = s;
+        while i < e {
+            if self.is_query(i, e) {
+                i = self.close(i, e) + 1;
+                continue;
+            }
+            // paths in host expressions are those of meshes
+            if self.t[i].kind == TokenKind::At {
+                i = self.operand_end(i, e);
+                continue;
+            }
+            if !self.t[i].text.starts_with('\\') {
+                i += 1;
+                continue;
+            }
+            let before = (i > s && !self.t[i].ws_before).then(|| self.t[i - 1].text.as_str());
+            let qualifier = before.and_then(|b| b.strip_suffix('~'));
+            let of_source = qualifier.is_none() && before.is_some_and(|b| !["(", ","].contains(&b));
+            let (path, next) = self.associations(i, e);
+            let field = next < e && self.t[next].kind == TokenKind::Dash;
+            if field && !of_source {
+                let path = m::DbAssociationPath {
+                    table: qualifier.map(str::to_string),
+                    path,
+                };
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+            i = next.max(i + 1);
+        }
+        out
+    }
+
     /// Column references in a token range; host variables, literals,
     /// function names and subqueries are skipped.
     fn columns_in(&self, s: usize, e: usize) -> Vec<m::DbColumn> {
@@ -714,6 +779,11 @@ impl<'a> Parser<'a> {
             let t = self.t[i];
             if t.kind == TokenKind::At {
                 i = self.operand_end(i, e);
+                continue;
+            }
+            // `\_a[ filter ]-field` is a field of another entity
+            if t.text.starts_with('\\') {
+                i = self.associations(i, e).1.max(i + 1);
                 continue;
             }
             if t.kind == TokenKind::Identifier {
@@ -924,10 +994,16 @@ impl<'a> Parser<'a> {
             let name_end = (i..j).find(|k| self.is_open(*k)).unwrap_or(j);
             (self.text(i, name_end), false, j)
         };
-        // CDS path expression: entity\_assoc
+        // CDS path expression: entity\_assoc, entity( p = 1 )\_assoc
+        let associations = (i + 1..next)
+            .find(|k| !dynamic && self.t[*k].text.starts_with('\\'))
+            .map(|k| self.associations(k, next).0);
         let (name, path) = match name.find('\\') {
-            Some(p) if p > 0 => (name[..p].to_string(), Some(name[p..].to_string())),
-            _ => (name, None),
+            Some(p) if p > 0 => (
+                name[..p].to_string(),
+                associations.or_else(|| Some(name[p..].to_string())),
+            ),
+            _ => (name, associations),
         };
         if dynamic {
             q.dynamic = true;
@@ -1363,6 +1439,7 @@ impl<'a> Parser<'a> {
         a.joins = q.joins;
         a.conditions = q.conditions;
         a.where_text = q.where_text;
+        a.association_paths = q.paths;
         a.group_by = q.group_by;
         a.having = q.having;
         a.order_by = q.order_by;
@@ -1393,6 +1470,8 @@ fn column(text: &str) -> Option<m::DbColumn> {
         return None;
     }
     match text.split_once('~') {
+        // before a path expression: `c~\_text-name`
+        Some((_, "")) => None,
         Some((qualifier, name)) => Some(m::DbColumn {
             name: name.to_string(),
             qualifier: Some(qualifier.to_string()),
@@ -1427,6 +1506,12 @@ fn resolve(q: &mut Query) {
         }
     }
     let only = (scope.len() == 1 && !scope[0].dynamic).then(|| scope[0].name.clone());
+    for p in q.paths.iter_mut() {
+        p.table = match &p.table {
+            Some(qualifier) => names.get(&qualifier.to_ascii_lowercase()).cloned(),
+            None => only.clone(),
+        };
+    }
     let fix = |c: &mut m::DbColumn| {
         if c.table.is_some() {
             return;

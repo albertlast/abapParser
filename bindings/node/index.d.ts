@@ -81,9 +81,10 @@ export interface SourceOptions {
    * of `columns` or an object by column, or null or undefined when it
    * cannot answer, which a note says. The tables: BADI_MAIN, BADI_IMPL,
    * SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR, SEOMETAREL, TFDIR,
-   * ENHINCINX and DDLDEPENDENCY (the data definition of a CDS entity, up
-   * to 50 entities in one query); `sql` suits ADT's data preview. Errors are reported as for
-   * `fetch`. Without it, these lookups come only from `src` and `adt`. Only
+   * ENHINCINX, DDLDEPENDENCY (the data definition of a CDS entity or SQL
+   * view) and DD26S (the tables of dictionary views), these two for up to
+   * 50 names in one query; `sql` suits ADT's data preview. Errors are
+   * reported as for `fetch`. Without it, these lookups come only from `src` and `adt`. Only
    * the async functions take it.
    */
   query?: (query: TableQuery) => TableRows | null | undefined | Promise<TableRows | null | undefined>;

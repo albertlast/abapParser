@@ -219,6 +219,13 @@ impl SourceProvider for FnProvider {
         tables::data_definitions(&|l, q| self.select(l, q), entities)
     }
 
+    fn view_tables(
+        &self,
+        names: &[String],
+    ) -> Result<Option<std::collections::HashMap<String, Vec<String>>>> {
+        tables::view_tables(&|l, q| self.select(l, q), names)
+    }
+
     fn enhancements(&self, programs: &[String], function_modules: &[String]) -> Result<Vec<Hook>> {
         if self.query.is_none() {
             return Ok(Vec::new());

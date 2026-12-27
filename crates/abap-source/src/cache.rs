@@ -4,12 +4,18 @@
 //! implementations of an interface, under `lookups/`.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::{Badi, Hook, ObjectKind, Result, Source, SourceError, SourceProvider, SourceRef};
+
+/// The lookups of data definitions. Up to 0.8 they were in
+/// `data_definitions` and did not know SQL views, so what is there may be a
+/// wrong "none".
+const DATA_DEFINITIONS: &str = "cds_definitions";
 
 thread_local! {
     /// answers given in this thread that are not all there is
@@ -97,6 +103,42 @@ impl<P: SourceProvider> CachedProvider<P> {
             self.keep(kind, key, &answer)?;
         }
         Ok(answer)
+    }
+
+    /// The answers for many names: those cached, the others asked at once
+    /// and kept one by one, also that there is none.
+    fn lookups<T: Serialize + DeserializeOwned>(
+        &self,
+        kind: &str,
+        names: &[String],
+        ask: impl FnOnce(&[String]) -> Result<Option<HashMap<String, T>>>,
+    ) -> Result<Option<HashMap<String, T>>> {
+        let mut out = HashMap::new();
+        let mut unknown = Vec::new();
+        for name in names {
+            let key = name.to_ascii_uppercase();
+            match self.cached::<Option<T>>(kind, &key) {
+                Some(Some(answer)) => {
+                    out.insert(key, answer);
+                }
+                Some(None) => {}
+                None => unknown.push(key),
+            }
+        }
+        if unknown.is_empty() {
+            return Ok(Some(out));
+        }
+        let (found, keep) = self.ask(|| ask(&unknown))?;
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        if keep {
+            for key in &unknown {
+                self.keep(kind, key, &found.get(key))?;
+            }
+        }
+        out.extend(found);
+        Ok(Some(out))
     }
 
     fn lookup_path(&self, kind: &str, key: &str) -> PathBuf {
@@ -239,43 +281,19 @@ impl<P: SourceProvider> SourceProvider for CachedProvider<P> {
 
     fn data_definition(&self, entity: &str) -> Result<Option<String>> {
         let key = entity.to_ascii_uppercase();
-        self.lookup("data_definitions", &key, || {
-            self.inner.data_definition(&key)
-        })
+        self.lookup(DATA_DEFINITIONS, &key, || self.inner.data_definition(&key))
     }
 
     /// The names cached, the others asked at once; each answer is kept as
     /// that of `data_definition`.
-    fn data_definitions(
-        &self,
-        entities: &[String],
-    ) -> Result<Option<std::collections::HashMap<String, String>>> {
-        let mut out = std::collections::HashMap::new();
-        let mut ask = Vec::new();
-        for e in entities {
-            let key = e.to_ascii_uppercase();
-            match self.cached::<Option<String>>("data_definitions", &key) {
-                Some(Some(ddls)) => {
-                    out.insert(key, ddls);
-                }
-                Some(None) => {}
-                None => ask.push(key),
-            }
-        }
-        if ask.is_empty() {
-            return Ok(Some(out));
-        }
-        let (found, keep) = self.ask(|| self.inner.data_definitions(&ask))?;
-        let Some(found) = found else {
-            return Ok(None);
-        };
-        if keep {
-            for key in &ask {
-                self.keep("data_definitions", key, &found.get(key))?;
-            }
-        }
-        out.extend(found);
-        Ok(Some(out))
+    fn data_definitions(&self, entities: &[String]) -> Result<Option<HashMap<String, String>>> {
+        self.lookups(DATA_DEFINITIONS, entities, |ask| {
+            self.inner.data_definitions(ask)
+        })
+    }
+
+    fn view_tables(&self, names: &[String]) -> Result<Option<HashMap<String, Vec<String>>>> {
+        self.lookups("dictionary_views", names, |ask| self.inner.view_tables(ask))
     }
 
     fn notes(&self) -> Vec<String> {

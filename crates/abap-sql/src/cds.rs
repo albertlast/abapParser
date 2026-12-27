@@ -174,21 +174,26 @@ const START_WORDS: &[&str] = &[
     "external",
 ];
 
-struct Parser<'a> {
-    src: &'a str,
+struct Parser {
     t: Vec<Token>,
 }
 
-impl Parser<'_> {
+impl Parser {
     fn text(&self, from: usize, to: usize) -> String {
         if from >= to || from >= self.t.len() {
             return String::new();
         }
-        let to = to.min(self.t.len());
-        self.src[self.t[from].start..self.t[to - 1].end]
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
+        let mut out = String::new();
+        let mut end = self.t[from].start;
+        for t in &self.t[from..to.min(self.t.len())] {
+            // blanks, line breaks and comments
+            if t.start > end {
+                out.push(' ');
+            }
+            out.push_str(&t.text);
+            end = t.end;
+        }
+        out
     }
 
     fn is(&self, i: usize, word: &str) -> bool {
@@ -332,7 +337,7 @@ pub fn parse(src: &str) -> m::CdsDefinition {
 }
 
 fn definition(src: &str) -> m::CdsDefinition {
-    let p = Parser { src, t: lex(src) };
+    let p = Parser { t: lex(src) };
     let mut d = m::CdsDefinition {
         schema_version: m::SCHEMA_VERSION,
         kind: String::new(),
@@ -362,6 +367,11 @@ fn definition(src: &str) -> m::CdsDefinition {
                 d.sql_view = Some(value.to_ascii_uppercase());
             } else if name.eq_ignore_ascii_case("EndUserText.label") {
                 d.label = Some(value);
+            } else if name.eq_ignore_ascii_case("AbapCatalog") {
+                let view = member(&value, "sqlViewName").map(|v| v.to_ascii_uppercase());
+                d.sql_view = view.or(d.sql_view.take());
+            } else if name.eq_ignore_ascii_case("EndUserText") {
+                d.label = member(&value, "label").or(d.label.take());
             }
             i = next;
         } else {
@@ -503,6 +513,19 @@ fn definition(src: &str) -> m::CdsDefinition {
         e.name = name;
     }
     d
+}
+
+/// The text of a member of an annotation's object: `X` for `a` in
+/// `{ a: 'X', b: 1 }`.
+fn member(object: &str, name: &str) -> Option<String> {
+    let t = lex(object);
+    let at = (0..t.len()).find(|&i| {
+        t[i].is(name)
+            && t.get(i + 1).is_some_and(|x| x.punct(":"))
+            && (i == 0 || t[i - 1].punct("{") || t[i - 1].punct(","))
+    })?;
+    let value = t.get(at + 2).filter(|x| x.kind == Kind::Text)?;
+    Some(value.text.trim_matches('\'').to_string())
 }
 
 /// A select nothing is known of yet.
@@ -1045,6 +1068,102 @@ fn resolve_fields(s: &mut m::CdsBranch, associations: &[m::CdsAssociation]) {
     }
 }
 
+/// A path of a CDS view, upper case: the data source it names first, if
+/// any, and the parts after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Path {
+    pub source: Option<String>,
+    pub parts: Vec<String>,
+}
+
+/// Splits a path like `alias._text.name` of a select with these sources.
+fn split_path(sources: &[m::CdsSource], path: &str) -> Path {
+    let upper = path.to_ascii_uppercase();
+    let upper = upper.strip_prefix("$PROJECTION.").unwrap_or(&upper);
+    let parts = |rest: &str| rest.split('.').map(str::to_string).collect();
+    for s in sources {
+        let alias = s.alias.as_ref().map(|a| a.to_ascii_uppercase());
+        for name in alias.iter().chain([&s.name]) {
+            let rest = upper.strip_prefix(name.as_str());
+            if let Some(rest) = rest.and_then(|r| r.strip_prefix('.')) {
+                return Path {
+                    source: Some(s.name.clone()),
+                    parts: parts(rest),
+                };
+            }
+        }
+    }
+    Path {
+        source: None,
+        parts: parts(upper),
+    }
+}
+
+/// Where the single field of an element comes from, like the association
+/// `_text` exposed by `alias._text as _mytext`.
+pub fn element_path(d: &m::CdsDefinition, e: &m::CdsElement) -> Option<Path> {
+    let [field] = e.fields.as_slice() else {
+        return None;
+    };
+    Some(split_path(&d.sources, field))
+}
+
+/// The associations the elements and conditions of a view read fields
+/// through, `_text` of `_text.name`, and those its data sources are paths
+/// of; not those it only exposes.
+pub fn association_paths(d: &m::CdsDefinition) -> Vec<Path> {
+    let own = d.sources.len() - d.branches.iter().map(|b| b.sources.len()).sum::<usize>();
+    let mut out: Vec<Path> = Vec::new();
+    let mut add = |mut path: Path, field: bool| {
+        if field {
+            path.parts.pop();
+        }
+        let named = path.parts.first().is_some_and(|p| !p.starts_with('$'));
+        if named && !out.contains(&path) {
+            out.push(path);
+        }
+    };
+    let first = (
+        &d.sources[..own],
+        &d.elements,
+        [&d.where_text, &d.group_by_text, &d.having_text],
+    );
+    let others = d.branches.iter().map(|b| {
+        (
+            &b.sources[..],
+            &b.elements,
+            [&b.where_text, &b.group_by_text, &b.having_text],
+        )
+    });
+    for (sources, elements, texts) in std::iter::once(first).chain(others) {
+        for s in sources {
+            // FROM entity._association
+            if let Some((entity, rest)) = s.name.split_once('.') {
+                let path = Path {
+                    source: Some(entity.to_string()),
+                    parts: rest.split('.').map(str::to_string).collect(),
+                };
+                add(path, false);
+            }
+        }
+        for f in elements
+            .iter()
+            .filter(|e| !e.association)
+            .flat_map(|e| &e.fields)
+        {
+            add(split_path(sources, f), true);
+        }
+        let ons = sources.iter().map(|s| &s.on);
+        for text in texts.into_iter().chain(ons).flatten() {
+            let p = Parser { t: lex(text) };
+            for path in paths(&p, 0, p.t.len()) {
+                add(split_path(sources, &path), true);
+            }
+        }
+    }
+    out
+}
+
 fn span_of(src: &str, start: usize, end: usize) -> m::Span {
     let pos = |at: usize| {
         let before = &src[..at.min(src.len())];
@@ -1581,5 +1700,71 @@ as select from ztab association [0..1] to ztext as _t on _t.id = ztab.id
             [("a", vec!["T.A"]), ("c", vec!["T.B"])]
         );
         assert_eq!(d.where_text.as_deref(), Some("a = 1"));
+    }
+
+    #[test]
+    fn annotations_as_objects() {
+        let d = parse(
+            "@AbapCatalog: { compiler.compareFilter: true, sqlViewName: 'ziv' }
+@EndUserText: { quickInfo: 'q', label: 'My view' }
+define view zv as select from t { a }",
+        );
+        assert_eq!(d.sql_view.as_deref(), Some("ZIV"));
+        assert_eq!(d.label.as_deref(), Some("My view"));
+    }
+
+    #[test]
+    fn comments_in_conditions() {
+        let d = parse(
+            "define view zv as select from t { a }
+where ( a = 1 or a = 2 ) // only these
+  and b = 'x // y' /* and
+  this */ and c = 3 -- end",
+        );
+        assert_eq!(
+            d.where_text.as_deref(),
+            Some("( a = 1 or a = 2 ) and b = 'x // y' and c = 3")
+        );
+    }
+
+    #[test]
+    fn associations_that_are_read() {
+        let d = parse(
+            "define view entity zv as select from za as a
+  inner join zb as b on b.k = a.k and b._j.x = 1
+  association [0..1] to zt as _t on _t.k = a.k
+{ key a.k, _t.name, a._c._d.f as F, b._e as _exposed, _t, $projection._t.lang as L,
+  concat( 'a.b', $parameters.p ) as P }
+where a._w.s = 'X.Y' and a.k > $session.system_date
+union select from zc._items as i { key i.k, i._u.name, i.f as F, i._e as _exposed, i._t as _t, i.l as L, i.p as P }",
+        );
+        assert_eq!(d.error, None);
+        let mut paths: Vec<String> = association_paths(&d)
+            .iter()
+            .map(|p| {
+                let source = p.source.as_deref().unwrap_or("-");
+                format!("{source} {}", p.parts.join("."))
+            })
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "- _T",
+                "ZA _C._D",
+                "ZA _W",
+                "ZB _J",
+                "ZC _ITEMS",
+                "ZC._ITEMS _U"
+            ]
+        );
+        let exposed = d.elements.iter().find(|e| e.name == "_exposed").unwrap();
+        assert_eq!(
+            element_path(&d, exposed),
+            Some(Path {
+                source: Some("ZB".into()),
+                parts: vec!["_E".into()]
+            })
+        );
     }
 }

@@ -477,7 +477,8 @@ pub trait SourceProvider: Send + Sync {
     /// The data definition (DDLS) that defines a CDS entity, upper case,
     /// when the provider knows it: DDIC-based views and table functions may
     /// have another name than their data definition, like the entity
-    /// `CDSFRWK_TF_FLIGHT_DETAILS` of `CDS_TF_FLIGHT_DETAILS`.
+    /// `CDSFRWK_TF_FLIGHT_DETAILS` of `CDS_TF_FLIGHT_DETAILS`. Also for the
+    /// SQL view of a DDIC-based view, `IFICOUNTRY` of `I_COUNTRY`.
     fn data_definition(&self, _entity: &str) -> Result<Option<String>> {
         Ok(None)
     }
@@ -490,6 +491,16 @@ pub trait SourceProvider: Send + Sync {
         &self,
         _entities: &[String],
     ) -> Result<Option<std::collections::HashMap<String, String>>> {
+        Ok(None)
+    }
+
+    /// The tables of the views of the ABAP Dictionary (SE11) among the
+    /// names, upper case; a name that is no such view is left out. `None`
+    /// when the provider cannot tell.
+    fn view_tables(
+        &self,
+        _names: &[String],
+    ) -> Result<Option<std::collections::HashMap<String, Vec<String>>>> {
         Ok(None)
     }
 
@@ -634,6 +645,20 @@ impl SourceProvider for ChainProvider {
             }
         }
         Ok(Some(out))
+    }
+
+    /// What the providers that can tell know, the first one's answer first.
+    fn view_tables(
+        &self,
+        names: &[String],
+    ) -> Result<Option<std::collections::HashMap<String, Vec<String>>>> {
+        let mut out: Option<std::collections::HashMap<String, Vec<String>>> = None;
+        for p in &self.providers {
+            for (view, tables) in p.view_tables(names)?.into_iter().flatten() {
+                out.get_or_insert_default().entry(view).or_insert(tables);
+            }
+        }
+        Ok(out)
     }
 
     fn notes(&self) -> Vec<String> {

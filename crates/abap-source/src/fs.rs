@@ -43,6 +43,8 @@ pub struct FsProvider {
     /// code files of enhancement implementations with the implementation,
     /// read on first use
     hook_files: Vec<(String, PathBuf)>,
+    /// views of the ABAP Dictionary, `name.view.xml`
+    view_files: Vec<(String, PathBuf)>,
     hooks: OnceLock<Vec<Hook>>,
 }
 
@@ -80,6 +82,23 @@ fn cds_entity(text: &str) -> Option<String> {
     Some(name.to_ascii_uppercase())
 }
 
+/// The SQL view of a DDIC-based CDS view, upper case: the value of
+/// `@AbapCatalog.sqlViewName: 'X'`, also `@AbapCatalog: { sqlViewName: 'X' }`.
+fn sql_view(text: &str) -> Option<String> {
+    const NAME: &str = "sqlviewname";
+    let code: Vec<&str> = text
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect();
+    let code = code.join("\n");
+    let lower = code.to_ascii_lowercase();
+    lower.match_indices(NAME).find_map(|(at, _)| {
+        let value = code[at + NAME.len()..].trim_start().strip_prefix(':')?;
+        let name = value.trim_start().strip_prefix('\'')?.split('\'').next()?;
+        (!name.is_empty()).then(|| name.to_ascii_uppercase())
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct Relations {
     /// the classes whose definition names the interface
@@ -87,9 +106,11 @@ pub(crate) struct Relations {
     /// the interfaces that include the interface
     pub including: HashMap<String, Vec<String>>,
     pub subclasses: HashMap<String, Vec<String>>,
-    /// CDS entities named otherwise than their data definition: entity to
-    /// data definition, upper case
+    /// CDS entities and the SQL views of DDIC-based views: to the data
+    /// definition, upper case
     pub data_definitions: HashMap<String, String>,
+    /// tables of the views of the ABAP Dictionary, upper case
+    pub views: HashMap<String, Vec<String>>,
 }
 
 impl FsProvider {
@@ -107,6 +128,7 @@ impl FsProvider {
             enhancements: Vec::new(),
             badis: OnceLock::new(),
             hook_files: Vec::new(),
+            view_files: Vec::new(),
             hooks: OnceLock::new(),
         };
         for root in &roots {
@@ -178,6 +200,10 @@ impl FsProvider {
             }
             [_, "prog", "xml"] => {
                 self.dynpro_files.push(path.to_path_buf());
+                return;
+            }
+            [view, "view", "xml"] => {
+                self.view_files.push((decode(view), path.to_path_buf()));
                 return;
             }
             [program, "prog", screen, "abap"] if screen.starts_with("screen_") => {
@@ -345,13 +371,28 @@ impl FsProvider {
     pub(crate) fn relations(&self) -> &Relations {
         self.relations.get_or_init(|| {
             let mut index = Relations::default();
+            for (view, path) in &self.view_files {
+                let text = std::fs::read_to_string(path).unwrap_or_default();
+                let mut tables: Vec<String> = Vec::new();
+                for row in text.split("<DD26V>").skip(1) {
+                    if let Some(t) = tag(row, "TABNAME").map(|t| t.to_ascii_uppercase()) {
+                        if !tables.contains(&t) {
+                            tables.push(t);
+                        }
+                    }
+                }
+                if !tables.is_empty() {
+                    index.views.entry(view.clone()).or_insert(tables);
+                }
+            }
             for (r, path) in &self.index {
                 if r.kind == ObjectKind::Ddls {
-                    let entity = std::fs::read_to_string(path)
-                        .ok()
-                        .and_then(|text| cds_entity(&text));
-                    if let Some(e) = entity.filter(|e| *e != r.name) {
-                        index.data_definitions.insert(e, r.name.clone());
+                    let text = std::fs::read_to_string(path).unwrap_or_default();
+                    // the entity may have another name than its data
+                    // definition, and a table the name of that
+                    let entity = cds_entity(&text).unwrap_or_else(|| r.name.clone());
+                    for name in std::iter::once(entity).chain(sql_view(&text)) {
+                        index.data_definitions.insert(name, r.name.clone());
                     }
                     continue;
                 }
@@ -651,23 +692,27 @@ impl SourceProvider for FsProvider {
             .cloned())
     }
 
-    /// From the files: an entity named in a data definition, or a data
-    /// definition of the entity's name.
     fn data_definitions(&self, entities: &[String]) -> Result<Option<HashMap<String, String>>> {
-        let relations = self.relations();
-        let mut out = HashMap::new();
-        for e in entities {
-            let key = e.to_ascii_uppercase();
-            let ddls = relations.data_definitions.get(&key).cloned().or_else(|| {
-                self.index
-                    .get(&SourceRef::data_definition(&key))
-                    .map(|_| key.clone())
-            });
-            if let Some(ddls) = ddls {
-                out.insert(key, ddls);
-            }
-        }
-        Ok(Some(out))
+        let known = &self.relations().data_definitions;
+        Ok(Some(
+            entities
+                .iter()
+                .map(|e| e.to_ascii_uppercase())
+                .filter_map(|e| known.get(&e).map(|d| (e, d.clone())))
+                .collect(),
+        ))
+    }
+
+    /// From the `.view.xml` files.
+    fn view_tables(&self, names: &[String]) -> Result<Option<HashMap<String, Vec<String>>>> {
+        let views = &self.relations().views;
+        Ok(Some(
+            names
+                .iter()
+                .map(|n| n.to_ascii_uppercase())
+                .filter_map(|n| views.get(&n).map(|t| (n, t.clone())))
+                .collect(),
+        ))
     }
 
     fn enhancements(&self, programs: &[String], function_modules: &[String]) -> Result<Vec<Hook>> {
@@ -714,6 +759,17 @@ mod tests {
             cds_entity("define root view entity /DMO/I_Travel as select from t { key a }"),
             Some("/DMO/I_TRAVEL".into())
         );
+    }
+
+    #[test]
+    fn sql_views_of_data_definitions() {
+        for (text, view) in [
+            ("// @AbapCatalog.sqlViewName: 'ZOLD'\n@AbapCatalog.sqlViewName : 'ZiFlight'\ndefine view ZI_F", Some("ZIFLIGHT")),
+            ("@AbapCatalog: { compiler.compareFilter: true,\n  sqlViewName: 'ZX' }\ndefine view ZI_F", Some("ZX")),
+            ("define view entity ZI_F as select from t { SQLViewName, b }", None),
+        ] {
+            assert_eq!(sql_view(text).as_deref(), view, "{text}");
+        }
     }
 
     #[test]

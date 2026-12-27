@@ -442,6 +442,17 @@ pub struct DbTable {
     pub filled_by: Vec<Position>,
 }
 
+/// The associations of a path expression, `\_a\_b` of `c~\_a\_b-field`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DbAssociationPath {
+    /// the CDS entity it starts from, as in the tables; missing where it is
+    /// not clear which one
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    /// without filters and parameters
+    pub path: String,
+}
+
 /// A column reference, `qualifier~name` or `name`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DbColumn {
@@ -572,6 +583,11 @@ pub struct DbAccess {
     /// WHERE as written
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_text: Option<String>,
+    /// path expressions of columns, like `\_text-name`: the entities the
+    /// associations lead to are read too. Those of data sources are in
+    /// their `path`
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub association_paths: Vec<DbAssociationPath>,
     pub group_by: Vec<DbColumn>,
     pub having: Vec<DbCondition>,
     /// ORDER BY elements as written, e.g. `matnr DESCENDING`, `PRIMARY KEY`
@@ -1352,6 +1368,10 @@ pub struct FileLogic {
     /// the maximum number of objects, or after cancelling
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub skipped: Vec<Skipped>,
+    /// the views among the tables of the steps, with the database tables
+    /// behind them; for objects loaded through a workspace
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub views: Vec<ViewTables>,
     /// provider errors, e.g. authorization failures
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub errors: Vec<LoadError>,
@@ -1359,6 +1379,27 @@ pub struct FileLogic {
     /// (...)`; the result is complete apart from them
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub notes: Vec<String>,
+}
+
+/// A view the statements access, and the database tables it reads, through
+/// other views too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ViewTables {
+    /// as in the tables of the steps, upper case
+    pub name: String,
+    /// the CDS entity, when the statements name its SQL view: `I_COUNTRY`
+    /// for `IFICOUNTRY`; upper case
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub entity: Option<String>,
+    /// upper case. Of a CDS view those of its data sources and of the
+    /// associations its elements and conditions use; the table T000 the
+    /// system may add for the client is not named
+    pub tables: Vec<String>,
+    /// CDS entities on the way whose tables are not known: table functions
+    /// (their method is among the calls), custom entities, and views not
+    /// loaded
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub unknown: Vec<String>,
 }
 
 /// A CDS definition, from its DDL source: what it reads and what its

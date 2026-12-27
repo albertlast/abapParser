@@ -54,6 +54,7 @@ pub fn logic_of(file: &File) -> m::FileLogic {
         &attributes,
         calls,
         None,
+        &|_| Vec::new(),
         &|| false,
     );
     let mut engine = Engine::new(None, 0);
@@ -69,6 +70,7 @@ pub fn logic_of(file: &File) -> m::FileLogic {
         procedures: engine.finish(0),
         missing: Vec::new(),
         skipped: Vec::new(),
+        views: Vec::new(),
         errors: Vec::new(),
         notes: Vec::new(),
     }
@@ -88,6 +90,15 @@ impl Workspace {
             Some(o) => engine.finish(o),
             None => Vec::new(),
         };
+        let mut tables = BTreeSet::new();
+        for p in &procedures {
+            walk(&p.body, &mut |s| {
+                // no stores, and no names known only at runtime
+                let named = |t: &&m::TableAccess| t.store.is_none() && !t.name.starts_with('(');
+                tables.extend(s.tables.iter().filter(named).map(|t| t.name.clone()));
+            });
+        }
+        let views = self.views(tables);
         let mut notes = self.notes();
         if engine.not_analyzed > 0 {
             notes.push(format!(
@@ -102,6 +113,7 @@ impl Workspace {
             procedures,
             missing: engine.missing.into_iter().collect(),
             skipped: self.skipped(),
+            views,
             errors: self.errors(),
             notes,
         }
@@ -1521,6 +1533,7 @@ fn build_object(ws: &Workspace, object: &Object) -> (Arc<m::FileSymbols>, Vec<Pr
             &attributes,
             unit_calls,
             Some(ws),
+            &|a| ws.path_entities(a),
             &|| ws.cancelled(),
         );
         procs.extend(built);
@@ -1544,6 +1557,8 @@ fn build_unit<'a>(
     calls: Vec<m::Call>,
     // classes outside the source, for the types of their members
     classes: Option<&'a dyn crate::types::Repository>,
+    // the entities a database access reads through associations
+    path_entities: &dyn Fn(&m::DbAccess) -> Vec<String>,
     cancelled: &dyn Fn() -> bool,
 ) -> (Vec<Proc>, usize) {
     // consecutive statements of the same processing block
@@ -1598,7 +1613,15 @@ fn build_unit<'a>(
         };
         resolve_tables(&procs[k].procedure, id, &mut a, &constants);
         if let Some(s) = find_step_mut(&mut procs[k].procedure.body, id) {
-            for t in table_accesses(&a) {
+            let through_paths = path_entities(&a).into_iter().map(|name| m::TableAccess {
+                name,
+                access: m::AccessKind::Read,
+                operation: a.operation,
+                store: None,
+                via: None,
+                depends: None,
+            });
+            for t in table_accesses(&a).into_iter().chain(through_paths) {
                 if !s.tables.contains(&t) {
                     s.tables.push(t);
                 }
@@ -5619,6 +5642,7 @@ ENDFORM.",
             &attributes,
             Vec::new(),
             None,
+            &|_| Vec::new(),
             &|| {
                 asked.set(asked.get() + 1);
                 asked.get() > 3

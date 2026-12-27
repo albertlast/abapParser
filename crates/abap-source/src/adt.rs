@@ -1205,6 +1205,11 @@ impl SourceProvider for AdtProvider {
         self.or_note("data definitions", answer)
     }
 
+    fn view_tables(&self, names: &[String]) -> Result<Option<HashMap<String, Vec<String>>>> {
+        let answer = tables::view_tables(&|l, q| self.query(l, q), names);
+        self.or_note("dictionary views", answer)
+    }
+
     /// From the class relations through the data preview; nothing where
     /// that is not allowed.
     fn subclasses(&self, class: &str) -> Result<Vec<String>> {

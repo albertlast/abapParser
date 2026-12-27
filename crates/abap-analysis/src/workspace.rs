@@ -165,6 +165,8 @@ pub struct Workspace {
     /// the data definition of each name asked at once with others, `None`
     /// for a name that has none
     data_definitions: Mutex<HashMap<String, Option<String>>>,
+    /// the entities the associations of CDS entities lead to
+    associations: Mutex<Associations>,
     data_elements: Mutex<HashMap<String, Option<String>>>,
     table_types: Mutex<HashMap<String, Option<m::DataType>>>,
     /// function group -> the work areas of TABLES in its TOP include
@@ -488,6 +490,31 @@ fn cds_entity(source: &str) -> &str {
     source.split('.').next().unwrap_or(source)
 }
 
+/// The entity an association of an entity leads to, by both names in upper
+/// case; `None` when it is not known.
+type Associations = HashMap<(String, String), Option<String>>;
+
+/// A CDS entity that is a query on other entities and tables; table
+/// functions, custom and abstract entities are not.
+fn is_cds_view(d: &m::CdsDefinition) -> bool {
+    (d.kind.contains("view") || d.kind.contains("hierarchy")) && !d.sources.is_empty()
+}
+
+/// The entity of `redirected to [parent|composition child] ZC_X`.
+fn redirected_to(text: &str) -> Option<String> {
+    let mut words = text.split_whitespace();
+    if !words.next()?.eq_ignore_ascii_case("redirected") {
+        return None;
+    }
+    let target = words.find(|w| {
+        !["to", "parent", "composition", "child"]
+            .iter()
+            .any(|k| w.eq_ignore_ascii_case(k))
+    })?;
+    let name = target.split('(').next().unwrap_or(target);
+    Some(name.to_ascii_uppercase())
+}
+
 /// Classes a BAdI runs: those of its active implementations, else its
 /// fallback class.
 pub(crate) fn badi_classes(b: &Badi) -> Vec<String> {
@@ -571,6 +598,7 @@ impl Workspace {
             structures: Mutex::new(HashMap::new()),
             cds: Mutex::new(HashMap::new()),
             data_definitions: Mutex::new(HashMap::new()),
+            associations: Mutex::new(HashMap::new()),
             data_elements: Mutex::new(HashMap::new()),
             table_types: Mutex::new(HashMap::new()),
             group_work_areas: Mutex::new(HashMap::new()),
@@ -902,7 +930,6 @@ impl Workspace {
                 .into_iter()
                 .map(|n| n.to_ascii_uppercase())
                 .filter(|n| !cds.contains_key(n) && !known.contains_key(n))
-                .filter(|n| self.follow.allows(n))
                 .collect();
             names.sort();
             names.dedup();
@@ -918,6 +945,271 @@ impl Workspace {
                 known.insert(n, ddls);
             }
         }
+    }
+
+    /// The views among the names, with the database tables behind them.
+    /// The data definitions are read level by level, so that one query
+    /// tells for all names of a level which are CDS entities.
+    pub fn views(&self, names: impl IntoIterator<Item = String>) -> Vec<m::ViewTables> {
+        /// what a name in a FROM clause is
+        enum Source {
+            Table,
+            /// with what it reads
+            View(Option<Arc<m::CdsDefinition>>, BTreeSet<String>),
+            /// a CDS entity whose tables are not known
+            Unknown,
+        }
+        if self.follow.dictionary == Some(0) {
+            return Vec::new();
+        }
+        let roots: BTreeSet<String> = names.into_iter().map(|n| n.to_ascii_uppercase()).collect();
+        let mut sources: BTreeMap<String, Source> = BTreeMap::new();
+        let mut level: BTreeSet<String> = roots.clone();
+        // views whose associations are looked at: their targets are found
+        // in the definitions of what they read, so after those are there
+        let mut looked_at: HashSet<String> = HashSet::new();
+        while !level.is_empty() && !self.cancelled() {
+            self.ask_data_definitions(level.iter().map(String::as_str));
+            let mut next = BTreeSet::new();
+            for name in std::mem::take(&mut level) {
+                let source = match self.cds(&name) {
+                    Some(d) if is_cds_view(&d) => {
+                        let reads: BTreeSet<String> = d
+                            .sources
+                            .iter()
+                            .map(|s| cds_entity(&s.name).to_string())
+                            .collect();
+                        next.extend(reads.iter().cloned());
+                        Source::View(Some(d), reads)
+                    }
+                    Some(d) if d.kind.contains("table entity") => Source::Table,
+                    Some(_) => Source::Unknown,
+                    None if self.is_cds_entity(&name) => Source::Unknown,
+                    None => Source::Table,
+                };
+                sources.insert(name, source);
+            }
+            next.retain(|n| !sources.contains_key(n));
+            if next.is_empty() {
+                for (name, source) in &mut sources {
+                    let Source::View(Some(d), reads) = source else {
+                        continue;
+                    };
+                    if !looked_at.insert(name.clone()) {
+                        continue;
+                    }
+                    for path in abap_sql::cds::association_paths(d) {
+                        reads.extend(self.association_targets(d, &path, &mut HashMap::new()));
+                    }
+                    next.extend(reads.iter().cloned());
+                }
+                next.retain(|n| !sources.contains_key(n));
+            }
+            level = next;
+        }
+        // the others may be views of the ABAP Dictionary
+        let tables: Vec<String> = sources
+            .iter()
+            .filter(|(_, s)| matches!(s, Source::Table))
+            .map(|(n, _)| n.clone())
+            .collect();
+        if !tables.is_empty() {
+            match self.provider.view_tables(&tables) {
+                Ok(found) => {
+                    for (view, reads) in found.into_iter().flatten() {
+                        let reads = reads.into_iter().filter(|t| *t != view).collect();
+                        sources.insert(view, Source::View(None, reads));
+                    }
+                }
+                Err(e) => self.record("dictionary views".to_string(), &e),
+            }
+        }
+        let mut out = Vec::new();
+        for root in roots {
+            let definition = match sources.get(&root) {
+                Some(Source::View(definition, _)) => definition.as_ref(),
+                // not loaded: by the follow patterns, or a limit
+                Some(Source::Unknown) if self.cds(&root).is_none() => None,
+                _ => continue,
+            };
+            let (mut tables, mut unknown) = (BTreeSet::new(), BTreeSet::new());
+            let mut seen = HashSet::new();
+            let mut todo = vec![root.clone()];
+            while let Some(name) = todo.pop() {
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                match sources.get(&name) {
+                    Some(Source::View(_, reads)) => todo.extend(reads.iter().cloned()),
+                    Some(Source::Unknown) => {
+                        unknown.insert(name);
+                    }
+                    Some(Source::Table) | None => {
+                        tables.insert(name);
+                    }
+                }
+            }
+            let entity = definition.map(|d| d.name.to_ascii_uppercase());
+            out.push(m::ViewTables {
+                entity: entity.filter(|e| *e != root),
+                name: root,
+                tables: tables.into_iter().collect(),
+                unknown: unknown.into_iter().collect(),
+            });
+        }
+        out
+    }
+
+    /// A data definition defines the entity, whether it was loaded or not.
+    fn is_cds_entity(&self, name: &str) -> bool {
+        let known = self.data_definitions.lock().unwrap();
+        known.get(name).is_some_and(Option::is_some)
+    }
+
+    /// The entities the associations of a path in a CDS view lead to, as
+    /// far as they are known.
+    fn association_targets(
+        &self,
+        d: &m::CdsDefinition,
+        path: &abap_sql::cds::Path,
+        seen: &mut Associations,
+    ) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut entity = path.source.as_deref().map(|s| match s.split_once('.') {
+            // a source that is a path itself: FROM entity._association
+            Some((first, rest)) => {
+                let path = abap_sql::cds::Path {
+                    source: Some(first.to_string()),
+                    parts: rest.split('.').map(str::to_string).collect(),
+                };
+                let targets = self.association_targets(d, &path, seen);
+                targets.last().cloned().unwrap_or_default()
+            }
+            None => s.to_string(),
+        });
+        for association in &path.parts {
+            let target = match &entity {
+                Some(e) => self.association_target(e, association, seen),
+                None => {
+                    // each select of a UNION may define one of the name
+                    let own = d
+                        .associations
+                        .iter()
+                        .filter(|a| a.name.eq_ignore_ascii_case(association));
+                    let mut own: Vec<String> = own.map(|a| a.target.clone()).collect();
+                    let last = own.pop();
+                    out.extend(own);
+                    last.or_else(|| {
+                        d.sources.iter().find_map(|s| {
+                            self.association_target(cds_entity(&s.name), association, seen)
+                        })
+                    })
+                }
+            };
+            let Some(target) = target else { break };
+            out.push(target.clone());
+            entity = Some(target);
+        }
+        out
+    }
+
+    /// The entity an association of a CDS entity leads to: its own, one it
+    /// exposes under this name, or one of its data sources.
+    /// `seen` has those looked for on the way, so a cycle ends.
+    fn association_target(
+        &self,
+        entity: &str,
+        name: &str,
+        seen: &mut Associations,
+    ) -> Option<String> {
+        let key = (entity.to_ascii_uppercase(), name.to_ascii_uppercase());
+        if let Some(target) = seen.get(&key) {
+            return target.clone();
+        }
+        if let Some(target) = self.associations.lock().unwrap().get(&key) {
+            return target.clone();
+        }
+        let first = seen.is_empty();
+        seen.insert(key.clone(), None);
+        let target = self.find_association_target(entity, name, seen);
+        seen.insert(key.clone(), target.clone());
+        // "not known" on the way may only be the end of a cycle
+        if first || target.is_some() {
+            self.associations
+                .lock()
+                .unwrap()
+                .insert(key, target.clone());
+        }
+        target
+    }
+
+    fn find_association_target(
+        &self,
+        entity: &str,
+        name: &str,
+        seen: &mut Associations,
+    ) -> Option<String> {
+        self.ask_data_definitions([entity]);
+        let d = self.cds(entity)?;
+        let named = |n: &str| n.eq_ignore_ascii_case(name);
+        let own = d.associations.iter().find(|a| named(&a.name));
+        let element = d.elements.iter().find(|e| named(&e.name));
+        if let Some(e) = element {
+            if let Some(target) = redirected_to(&e.text) {
+                return Some(target);
+            }
+            let path = abap_sql::cds::element_path(&d, e);
+            let itself = |p: &abap_sql::cds::Path| {
+                p.source.is_none() && matches!(p.parts.as_slice(), [one] if named(one))
+            };
+            if let Some(path) = path.filter(|p| !itself(p)) {
+                let targets = self.association_targets(&d, &path, seen);
+                if targets.len() >= path.parts.len() {
+                    return targets.last().cloned();
+                }
+            }
+        }
+        if let Some(a) = own {
+            return Some(a.target.clone());
+        }
+        d.sources
+            .iter()
+            .find_map(|s| self.association_target(cds_entity(&s.name), name, seen))
+    }
+
+    /// The entities a database statement reads through path expressions,
+    /// `\_text` of `SELECT \_text-name FROM i_country`, upper case.
+    pub(crate) fn path_entities(&self, access: &m::DbAccess) -> Vec<String> {
+        let of_sources = access
+            .tables
+            .iter()
+            .filter_map(|t| Some((Some(&t.name), t.path.as_ref()?)));
+        let of_columns = access
+            .association_paths
+            .iter()
+            .map(|p| (p.table.as_ref(), &p.path));
+        let mut out: Vec<String> = Vec::new();
+        for (table, path) in of_sources.chain(of_columns) {
+            let parts: Vec<&str> = path.split('\\').filter(|p| !p.is_empty()).collect();
+            let starts: Vec<&String> = match table {
+                Some(t) => vec![t],
+                None => access.tables.iter().map(|t| &t.name).collect(),
+            };
+            for start in starts {
+                let mut entity = start.to_ascii_uppercase();
+                for part in &parts {
+                    let Some(target) = self.association_target(&entity, part, &mut HashMap::new())
+                    else {
+                        break;
+                    };
+                    if !out.contains(&target) {
+                        out.push(target.clone());
+                    }
+                    entity = target;
+                }
+            }
+        }
+        out
     }
 
     /// The CDS table functions a database statement reads, directly or
@@ -943,9 +1235,6 @@ impl Workspace {
         }
         let Some(d) = self.cds(&key) else { return };
         path.push(key);
-        if !d.kind.contains("table function") {
-            self.ask_data_definitions(d.sources.iter().map(|s| cds_entity(&s.name)));
-        }
         if d.kind.contains("table function") {
             if let Some(method) = d.implemented_by.as_ref().filter(|m| m.contains("=>")) {
                 out.push((method.clone(), path.clone()));
@@ -958,6 +1247,25 @@ impl Workspace {
         path.pop();
     }
 
+    /// Reads the data definitions of the CDS entities among the names, and
+    /// of those they select from, level by level: one query per level
+    /// tells which names have one.
+    fn load_data_definitions(&self, names: impl IntoIterator<Item = String>) {
+        let mut level: BTreeSet<String> = names.into_iter().collect();
+        let mut seen: HashSet<String> = level.iter().cloned().collect();
+        while !level.is_empty() && !self.cancelled() {
+            self.ask_data_definitions(level.iter().map(String::as_str));
+            let mut next = BTreeSet::new();
+            for d in level.iter().filter_map(|n| self.cds(n)) {
+                if !d.kind.contains("table function") {
+                    let sources = d.sources.iter().map(|s| cds_entity(&s.name).to_string());
+                    next.extend(sources.filter(|s| seen.insert(s.clone())));
+                }
+            }
+            level = next;
+        }
+    }
+
     /// Calls of the AMDP methods of the CDS table functions that the ABAP
     /// SQL statements of a source read, directly or through CDS views.
     fn table_function_calls(&self, file: &abap_syntax::File, unit: &str) -> Vec<m::Call> {
@@ -967,7 +1275,7 @@ impl Workspace {
             .iter()
             .map(|s| abap_sql::parse_statement(file, s))
             .collect();
-        self.ask_data_definitions(
+        self.load_data_definitions(
             accesses
                 .iter()
                 .flatten()
@@ -976,7 +1284,7 @@ impl Workspace {
                     !t.dynamic
                         && !matches!(t.role, m::DbTableRole::Cte | m::DbTableRole::InternalTable)
                 })
-                .map(|t| t.name.as_str()),
+                .map(|t| t.name.to_ascii_uppercase()),
         );
         let mut out = Vec::new();
         for (i, s) in file.statements.iter().enumerate() {
@@ -4078,5 +4386,196 @@ MODULE user_command_0100 INPUT.\n  LEAVE TO SCREEN 0.\n  CALL SCREEN 300 STARTIN
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The provider of an SAP system: CDS entities and SQL views by their
+    /// data definition, and views of the ABAP Dictionary.
+    struct Views {
+        inner: MemoryProvider,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl SourceProvider for Views {
+        fn fetch(&self, r: &SourceRef) -> abap_source::Result<Option<abap_source::Source>> {
+            self.inner.fetch(r)
+        }
+        fn data_definitions(
+            &self,
+            entities: &[String],
+        ) -> abap_source::Result<Option<HashMap<String, String>>> {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(format!("cds {}", entities.join(" ")));
+            Ok(Some(
+                entities
+                    .iter()
+                    .filter_map(|e| match e.as_str() {
+                        "ZVITEM" => Some((e.clone(), "ZI_ITEM".to_string())),
+                        _ => (e.starts_with("ZI_") || e.starts_with("ZTF_"))
+                            .then(|| (e.clone(), e.clone())),
+                    })
+                    .collect(),
+            ))
+        }
+        fn view_tables(
+            &self,
+            names: &[String],
+        ) -> abap_source::Result<Option<HashMap<String, Vec<String>>>> {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(format!("dictionary {}", names.join(" ")));
+            let view = |n: &&String| *n == "ZV_PART";
+            Ok(Some(
+                names
+                    .iter()
+                    .filter(view)
+                    .map(|n| (n.clone(), vec!["ZPART".into(), "ZPARTT".into()]))
+                    .collect(),
+            ))
+        }
+        fn describe(&self) -> String {
+            "views".into()
+        }
+    }
+
+    fn views_provider(program: &str) -> (Views, Arc<Mutex<Vec<String>>>) {
+        let mut p = MemoryProvider::new();
+        p.insert(SourceRef::program("ZREP"), program);
+        for (name, source) in [
+            (
+                "ZI_ORDER",
+                "define view entity ZI_ORDER as select from zorder as o
+  inner join ZI_Item as i on i.id = o.id
+  association [0..1] to ZI_Status as _Status on _Status.id = o.status
+  association [0..1] to ZI_Partner as _Partner on _Partner.id = o.partner
+{ key o.id, _Status.name as StatusName, i._Part.name as PartName, i._Part as _ItemPart, _Partner }",
+            ),
+            (
+                "ZI_ITEM",
+                "@AbapCatalog.sqlViewName: 'ZVITEM'
+define view ZI_Item as select from zitem association [0..1] to ZI_Part as _Part on _Part.id = zitem.part
+{ key id, _Part }",
+            ),
+            ("ZI_PART", "define view entity ZI_Part as select from zv_part { key id, name }"),
+            (
+                "ZI_STATUS",
+                "define view entity ZI_Status as select from zstatus { key id, name }
+union select from zstatus_old { key id, name }",
+            ),
+            ("ZI_PARTNER", "define view entity ZI_Partner as select from ZTF_Partner { key id }"),
+            (
+                "ZTF_PARTNER",
+                "define table function ZTF_Partner returns { id : abap.char(10); } implemented by method zcl_p=>get;",
+            ),
+        ] {
+            p.insert(SourceRef::data_definition(name), source);
+        }
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let provider = Views {
+            inner: p,
+            asked: asked.clone(),
+        };
+        (provider, asked)
+    }
+
+    fn view_lines(l: &m::FileLogic) -> Vec<String> {
+        l.views
+            .iter()
+            .map(|v| {
+                let entity = v.entity.as_deref().unwrap_or("-");
+                format!(
+                    "{} {entity} {} | {}",
+                    v.name,
+                    v.tables.join(","),
+                    v.unknown.join(",")
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tables_behind_views() {
+        let (p, asked) = views_provider(
+            "REPORT zrep.
+SELECT * FROM zi_order INTO TABLE @DATA(a).
+SELECT * FROM zvitem INTO TABLE @DATA(b).
+SELECT * FROM zv_part INNER JOIN t100 ON t100~msgnr = zv_part~id INTO TABLE @DATA(c).",
+        );
+        let ws = Workspace::new(Box::new(p));
+        let l = ws.logic(&SourceRef::program("ZREP"), 1);
+        assert_eq!(
+            view_lines(&l),
+            [
+                // the association to the partner is only exposed; the name
+                // of the part comes from the association of the item
+                "ZI_ORDER - ZITEM,ZORDER,ZPART,ZPARTT,ZSTATUS,ZSTATUS_OLD | ",
+                "ZVITEM ZI_ITEM ZITEM | ",
+                "ZV_PART - ZPART,ZPARTT | ",
+            ]
+        );
+        let asked = asked.lock().unwrap();
+        // the program, what its views read, and the associations: no
+        // query for a single table
+        let cds: Vec<&String> = asked.iter().filter(|a| a.starts_with("cds")).collect();
+        assert_eq!(cds[0], "cds T100 ZI_ORDER ZVITEM ZV_PART");
+        assert_eq!(cds[1], "cds ZITEM ZI_ITEM ZORDER");
+        let dictionary = asked.iter().filter(|a| a.starts_with("dictionary"));
+        assert_eq!(dictionary.count(), 1);
+        let text = crate::text::logic(&l);
+        assert!(
+            text.starts_with(
+                "view ZI_ORDER reads ZITEM, ZORDER, ZPART, ZPARTT, ZSTATUS, ZSTATUS_OLD
+view ZVITEM (CDS ZI_ITEM) reads ZITEM
+view ZV_PART reads ZPART, ZPARTT
+"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn entities_read_through_path_expressions() {
+        let (p, _) = views_provider(
+            "REPORT zrep.
+SELECT id, \\_status-name, \\_itempart-name AS p FROM zi_order INTO TABLE @DATA(a).
+SELECT * FROM zi_order\\_partner AS p INTO TABLE @DATA(b).",
+        );
+        let ws = Workspace::new(Box::new(p));
+        let l = ws.logic(&SourceRef::program("ZREP"), 1);
+        let reads: Vec<Vec<&str>> = l.procedures[0]
+            .body
+            .iter()
+            .filter(|s| !s.tables.is_empty())
+            .map(|s| s.tables.iter().map(|t| t.name.as_str()).collect())
+            .collect();
+        assert_eq!(
+            reads,
+            [
+                vec!["ZI_ORDER", "ZI_STATUS", "ZI_PART"],
+                vec!["ZI_ORDER", "ZI_PARTNER"]
+            ]
+        );
+        assert!(view_lines(&l).contains(&"ZI_PARTNER -  | ZTF_PARTNER".to_string()));
+    }
+
+    #[test]
+    fn views_not_loaded_are_named() {
+        let program = "REPORT zrep.\nSELECT * FROM zi_order INTO TABLE @DATA(a).\nSELECT * FROM t100 INTO TABLE @DATA(b).";
+        let (p, _) = views_provider(program);
+        let follow = Follow {
+            include: vec!["ZREP".into()],
+            ..Follow::default()
+        };
+        let ws = Workspace::new(Box::new(p)).with_follow(follow);
+        let l = ws.logic(&SourceRef::program("ZREP"), 1);
+        assert_eq!(view_lines(&l), ["ZI_ORDER -  | ZI_ORDER"]);
+        assert!(crate::text::logic(&l).starts_with("view ZI_ORDER: tables not known\n"));
+        // no lookups allowed: nothing is said about views
+        let (p, asked) = views_provider(program);
+        let follow = Follow {
+            dictionary: Some(0),
+            ..Follow::default()
+        };
+        let ws = Workspace::new(Box::new(p)).with_follow(follow);
+        let l = ws.logic(&SourceRef::program("ZREP"), 1);
+        assert!(l.views.is_empty() && asked.lock().unwrap().is_empty());
     }
 }
