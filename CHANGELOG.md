@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+`logic` names the calls it did not follow, every component a statement reads and writes, and the tables written by function modules like `HR_INFOTYPE_OPERATION`; calls have their arguments. The ADT cache keeps complete answers only, and the MCP server speaks the current protocol. Syntax errors and releases follow newer ABAP and the syntax check of SAP's trial system. On a corpus of 4,110 files `calls` takes 9% longer than in 0.7.1, now with the arguments, `statements` 4% and `logic` 2%; `call_graph` takes 14% less, `parse` 8% and `logic` across objects 4%.
+
+When updating from 0.7.1:
+
+- **`reads` and `writes` of `logic`:** the same `name` can appear several times in a step, once per component with its own `path`. A host that took `name` as unique has to group by it.
+- **`no effects` in the text of `logic`** now means that every call was followed. Where it is missing, look at `not_followed` and `incomplete_through`, or load more with a greater depth.
+- **ADT caches** of earlier versions can hold incomplete answers for good: delete their `lookups` folder and `.missing` files once.
+- **Test classes** are no longer loaded; the follow option `tests` (`--tests`) loads them.
+- **`query` functions of hosts** are asked for more: the class relations of both types, `RELTYPE` `0` and `1`, with `RELTYPE` as the second column, and TFDIR for the function group of a function module.
+- **Statement kinds:** `CONVERT KEY OF` is `ConvertKey`, it was `Convert`.
 
 Wrong results found in a review of the project (2026-12-26).
 
