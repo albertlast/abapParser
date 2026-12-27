@@ -482,6 +482,12 @@ pub(crate) fn main_program_of_group(group: &str) -> String {
     }
 }
 
+/// The entity a data source of a CDS view starts from: `ZI_A` for the path
+/// `ZI_A._ITEM`.
+fn cds_entity(source: &str) -> &str {
+    source.split('.').next().unwrap_or(source)
+}
+
 /// Classes a BAdI runs: those of its active implementations, else its
 /// fallback class.
 pub(crate) fn badi_classes(b: &Badi) -> Vec<String> {
@@ -938,7 +944,7 @@ impl Workspace {
         let Some(d) = self.cds(&key) else { return };
         path.push(key);
         if !d.kind.contains("table function") {
-            self.ask_data_definitions(d.sources.iter().map(|s| s.name.as_str()));
+            self.ask_data_definitions(d.sources.iter().map(|s| cds_entity(&s.name)));
         }
         if d.kind.contains("table function") {
             if let Some(method) = d.implemented_by.as_ref().filter(|m| m.contains("=>")) {
@@ -946,7 +952,7 @@ impl Workspace {
             }
         } else {
             for s in &d.sources {
-                self.reach_table_functions(&s.name, path, out);
+                self.reach_table_functions(cds_entity(&s.name), path, out);
             }
         }
         path.pop();

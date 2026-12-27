@@ -439,16 +439,9 @@ pub fn cds(d: &m::CdsDefinition) -> String {
             .collect();
         let _ = writeln!(out, "  parameters: {}", p.join(", "));
     }
-    for s in &d.sources {
-        let _ = write!(out, "  {} {}", s.role, s.name);
-        if let Some(a) = &s.alias {
-            let _ = write!(out, " as {a}");
-        }
-        if let Some(on) = &s.on {
-            let _ = write!(out, " on {on}");
-        }
-        out.push('\n');
-    }
+    // those of the selects after UNION and the like come with them
+    let own = d.sources.len() - d.branches.iter().map(|b| b.sources.len()).sum::<usize>();
+    cds_sources(&mut out, "  ", &d.sources[..own]);
     for a in &d.associations {
         let _ = write!(
             out,
@@ -463,13 +456,55 @@ pub fn cds(d: &m::CdsDefinition) -> String {
         }
         out.push('\n');
     }
-    if let Some(w) = &d.where_text {
-        let _ = writeln!(out, "  where {w}");
-    }
+    let clauses = |out: &mut String, indent: &str, texts: [&Option<String>; 3]| {
+        for (word, text) in ["where", "group by", "having"].iter().zip(texts) {
+            if let Some(t) = text {
+                let _ = writeln!(out, "{indent}{word} {t}");
+            }
+        }
+    };
+    clauses(
+        &mut out,
+        "  ",
+        [&d.where_text, &d.group_by_text, &d.having_text],
+    );
     if let Some(m) = &d.implemented_by {
         let _ = writeln!(out, "  implemented by {m}");
     }
-    for e in &d.elements {
+    cds_elements(&mut out, &d.elements);
+    for b in &d.branches {
+        let nested = match b.depth {
+            0 => String::new(),
+            1 => " (in parentheses)".to_string(),
+            n => format!(" (in {n} parentheses)"),
+        };
+        let _ = writeln!(out, "  {}{nested}", b.operator);
+        cds_sources(&mut out, "    ", &b.sources);
+        clauses(
+            &mut out,
+            "    ",
+            [&b.where_text, &b.group_by_text, &b.having_text],
+        );
+        cds_elements(&mut out, &b.elements);
+    }
+    out
+}
+
+fn cds_sources(out: &mut String, indent: &str, sources: &[m::CdsSource]) {
+    for s in sources {
+        let _ = write!(out, "{indent}{} {}", s.role, s.name);
+        if let Some(a) = &s.alias {
+            let _ = write!(out, " as {a}");
+        }
+        if let Some(on) = &s.on {
+            let _ = write!(out, " on {on}");
+        }
+        out.push('\n');
+    }
+}
+
+fn cds_elements(out: &mut String, elements: &[m::CdsElement]) {
+    for e in elements {
         let key = if e.key { "key " } else { "" };
         let from = if e.association {
             "association".to_string()
@@ -487,7 +522,6 @@ pub fn cds(d: &m::CdsDefinition) -> String {
         };
         let _ = writeln!(out, "    {key}{} = {from}", e.name);
     }
-    out
 }
 
 /// A processing block: `class->method`, `form name`, `function_module name`.
@@ -1023,6 +1057,33 @@ form d 14-16
         assert!(
             d.contains("     24 zcl_orders->save: update zorders | UPDATE zorders SET status = @iv_status WHERE id = @iv_id."),
             "{d}"
+        );
+    }
+
+    #[test]
+    fn cds_view_with_union() {
+        let d = crate::cds(
+            "define view zv as select from ta as a inner join tb as b on b.k = a.k
+{ key a.k, count( * ) as n } where a.x = 1 group by a.k having count( * ) > 1
+union all ( select from tc { key k, m as n } where m > 0 )",
+        );
+        assert_eq!(
+            cds(&d),
+            "VIEW zv  \" 1-3
+  needs 7.40 SP05 (CDS data definition)
+  from TA as a
+  inner join TB as b on b.k = a.k
+  where a.x = 1
+  group by a.k
+  having count( * ) > 1
+    key k = TA.K
+    n = count( * )
+  union all (in parentheses)
+    from TC
+    where m > 0
+    key k = TC.K
+    n = TC.M
+"
         );
     }
 }

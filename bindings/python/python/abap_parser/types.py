@@ -138,6 +138,27 @@ class CdsAssociation(_CdsAssociationRequired, total=False):
     """ON as written"""
 
 
+class _CdsBranchRequired(TypedDict):
+    elements: List[CdsElement]
+    """its elements, in the order of those of the first select"""
+    operator: str
+    """how its rows are combined with those before: `union`, `union all`, `except` or `intersect`"""
+
+
+class CdsBranch(_CdsBranchRequired, total=False):
+    """A select of a CDS view after the first one."""
+    depth: int
+    """how many parentheses deeper than the first select it is: `a except ( b except c )` has 1 for both `b` and `c`"""
+    group_by_text: str
+    """the fields of GROUP BY as written"""
+    having_text: str
+    """HAVING as written"""
+    sources: List[CdsSource]
+    """its data sources, the first with the role `from`"""
+    where_text: str
+    """WHERE as written"""
+
+
 class _CdsDefinitionRequired(TypedDict):
     elements: List[CdsElement]
     kind: str
@@ -146,15 +167,21 @@ class _CdsDefinitionRequired(TypedDict):
     """the entity as written"""
     schema_version: int
     sources: List[CdsSource]
-    """data sources: SELECT FROM, joins, PROJECTION ON, and the selects joined by UNION; upper case"""
+    """data sources: SELECT FROM, joins, PROJECTION ON, and those of the selects in `branches`; upper case"""
     span: Span
 
 
 class CdsDefinition(_CdsDefinitionRequired, total=False):
     """A CDS definition, from its DDL source: what it reads and what its elements are made of."""
     associations: List[CdsAssociation]
+    branches: List[CdsBranch]
+    """the selects that follow with UNION, EXCEPT or INTERSECT, each with its own sources, conditions and elements; `elements`, `where_text`, `group_by_text` and `having_text` of the definition are those of the first select"""
     error: CdsError
     """a syntax error, like `does not match the CDS grammar` or `alias without AS in a view entity`; definitions without one are not necessarily correct: names and annotations are not checked"""
+    group_by_text: str
+    """the fields of GROUP BY as written"""
+    having_text: str
+    """HAVING as written"""
     implemented_by: str
     """a table function's AMDP method, `IMPLEMENTED BY METHOD cl=>meth`"""
     label: str
@@ -166,7 +193,7 @@ class CdsDefinition(_CdsDefinitionRequired, total=False):
     sql_view: str
     """`@AbapCatalog.sqlViewName` of a classic view, upper case"""
     where_text: str
-    """WHERE as written"""
+    """WHERE as written; of the first select, when others follow"""
 
 
 class _CdsElementRequired(TypedDict):
@@ -204,7 +231,7 @@ class _CdsSourceRequired(TypedDict):
     name: str
     """table, view or entity, upper case"""
     role: str
-    """`from`, `inner join`, `left outer join`, `right outer join`, `cross join`, `projection`, or `union` for the FROM of a following select"""
+    """`from`, `inner join`, `left outer join`, `right outer join`, `cross join`, `projection`, `extended` for the entity of an EXTEND, or `union` for the FROM of a select in `branches`"""
 
 
 class CdsSource(_CdsSourceRequired, total=False):

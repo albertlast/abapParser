@@ -389,7 +389,9 @@ fn rules(t: &[&Token]) -> Option<(usize, &'static str)> {
                 }
                 // `FROM source alias`: the keyword or character "AS" was expected
                 if (upper == "FROM" || upper == "JOIN") && i + 1 < t.len() {
-                    let mut k = i + 2;
+                    // the first source of joins in parentheses: `FROM ( a AS b JOIN`
+                    let name = (i + 1..t.len()).find(|&j| !is(j, "(")).unwrap_or(t.len());
+                    let mut k = name + 1;
                     for (open, close) in [("(", ")"), ("[", "]")] {
                         if is(k, open) {
                             let mut depth = 0;

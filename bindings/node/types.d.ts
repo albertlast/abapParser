@@ -119,12 +119,36 @@ export interface CdsAssociation {
   target: string;
 }
 
+/** A select of a CDS view after the first one. */
+export interface CdsBranch {
+  /** how many parentheses deeper than the first select it is: `a except ( b except c )` has 1 for both `b` and `c` */
+  depth?: number;
+  /** its elements, in the order of those of the first select */
+  elements: CdsElement[];
+  /** the fields of GROUP BY as written */
+  group_by_text?: string;
+  /** HAVING as written */
+  having_text?: string;
+  /** how its rows are combined with those before: `union`, `union all`, `except` or `intersect` */
+  operator: string;
+  /** its data sources, the first with the role `from` */
+  sources?: CdsSource[];
+  /** WHERE as written */
+  where_text?: string;
+}
+
 /** A CDS definition, from its DDL source: what it reads and what its elements are made of. */
 export interface CdsDefinition {
   associations?: CdsAssociation[];
+  /** the selects that follow with UNION, EXCEPT or INTERSECT, each with its own sources, conditions and elements; `elements`, `where_text`, `group_by_text` and `having_text` of the definition are those of the first select */
+  branches?: CdsBranch[];
   elements: CdsElement[];
   /** a syntax error, like `does not match the CDS grammar` or `alias without AS in a view entity`; definitions without one are not necessarily correct: names and annotations are not checked */
   error?: CdsError;
+  /** the fields of GROUP BY as written */
+  group_by_text?: string;
+  /** HAVING as written */
+  having_text?: string;
   /** a table function's AMDP method, `IMPLEMENTED BY METHOD cl=>meth` */
   implemented_by?: string;
   /** as written after DEFINE or EXTEND, lower case: `view entity`, `root view entity`, `view`, `table function`, `abstract entity`, `custom entity`, `hierarchy`, `extend view entity` ... */
@@ -138,12 +162,12 @@ export interface CdsDefinition {
   /** the oldest on-premise release that has all the data definition uses, by SAP's CDS release news: 7.40 SP05 brought CDS, 7.55 view entities */
   release?: ReleaseNeed;
   schema_version: number;
-  /** data sources: SELECT FROM, joins, PROJECTION ON, and the selects joined by UNION; upper case */
+  /** data sources: SELECT FROM, joins, PROJECTION ON, and those of the selects in `branches`; upper case */
   sources: CdsSource[];
   span: Span;
   /** `@AbapCatalog.sqlViewName` of a classic view, upper case */
   sql_view?: string;
-  /** WHERE as written */
+  /** WHERE as written; of the first select, when others follow */
   where_text?: string;
 }
 
@@ -182,7 +206,7 @@ export interface CdsSource {
   name: string;
   /** ON of a join as written */
   on?: string;
-  /** `from`, `inner join`, `left outer join`, `right outer join`, `cross join`, `projection`, or `union` for the FROM of a following select */
+  /** `from`, `inner join`, `left outer join`, `right outer join`, `cross join`, `projection`, `extended` for the entity of an EXTEND, or `union` for the FROM of a select in `branches` */
   role: string;
 }
 

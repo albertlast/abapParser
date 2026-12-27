@@ -1381,15 +1381,27 @@ pub struct CdsDefinition {
     /// `WITH PARAMETERS`
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub parameters: Vec<CdsParameter>,
-    /// data sources: SELECT FROM, joins, PROJECTION ON, and the selects
-    /// joined by UNION; upper case
+    /// data sources: SELECT FROM, joins, PROJECTION ON, and those of the
+    /// selects in `branches`; upper case
     pub sources: Vec<CdsSource>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub associations: Vec<CdsAssociation>,
     pub elements: Vec<CdsElement>,
-    /// WHERE as written
+    /// WHERE as written; of the first select, when others follow
     #[serde(skip_serializing_if = "Option::is_none")]
     pub where_text: Option<String>,
+    /// the fields of GROUP BY as written
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub group_by_text: Option<String>,
+    /// HAVING as written
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub having_text: Option<String>,
+    /// the selects that follow with UNION, EXCEPT or INTERSECT, each with
+    /// its own sources, conditions and elements; `elements`, `where_text`,
+    /// `group_by_text` and `having_text` of the definition are those of the
+    /// first select
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub branches: Vec<CdsBranch>,
     /// a table function's AMDP method, `IMPLEMENTED BY METHOD cl=>meth`
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implemented_by: Option<String>,
@@ -1403,6 +1415,36 @@ pub struct CdsDefinition {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub error: Option<CdsError>,
     pub span: Span,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// A select of a CDS view after the first one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CdsBranch {
+    /// how its rows are combined with those before: `union`, `union all`,
+    /// `except` or `intersect`
+    pub operator: String,
+    /// how many parentheses deeper than the first select it is: `a except (
+    /// b except c )` has 1 for both `b` and `c`
+    #[serde(skip_serializing_if = "is_zero", default)]
+    pub depth: u32,
+    /// its data sources, the first with the role `from`
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub sources: Vec<CdsSource>,
+    /// its elements, in the order of those of the first select
+    pub elements: Vec<CdsElement>,
+    /// WHERE as written
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub where_text: Option<String>,
+    /// the fields of GROUP BY as written
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub group_by_text: Option<String>,
+    /// HAVING as written
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub having_text: Option<String>,
 }
 
 /// A syntax error of a CDS data definition.
@@ -1430,7 +1472,8 @@ pub struct CdsSource {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
     /// `from`, `inner join`, `left outer join`, `right outer join`, `cross
-    /// join`, `projection`, or `union` for the FROM of a following select
+    /// join`, `projection`, `extended` for the entity of an EXTEND, or
+    /// `union` for the FROM of a select in `branches`
     pub role: String,
     /// ON of a join as written
     #[serde(skip_serializing_if = "Option::is_none")]
