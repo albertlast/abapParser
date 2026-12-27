@@ -2211,6 +2211,16 @@ fn is_jump(kind: K) -> bool {
     )
 }
 
+/// Whether the statements after a step in the same block do not run.
+fn leaves(step: &m::Step) -> bool {
+    // LEAVE TO LIST-PROCESSING only sets what runs after the screen
+    let kind = kind_of(step);
+    is_jump(kind)
+        && !(kind == K::Leave
+            && has_word(&step.text, &["LIST-PROCESSING", "LIST-PROCESSING."])
+            && has_word(&step.text, &["TO"]))
+}
+
 fn kind_of(step: &m::Step) -> K {
     let kind = step.kind.parse().unwrap_or(K::Unknown);
     // RP-SET-DATA-INTERVAL ends the event like CHECK when the period is
@@ -4656,6 +4666,7 @@ fn guard_of(step: &m::Step, negated: bool) -> Option<m::Guard> {
         statement: step.id,
         negated,
         text: c.text.clone(),
+        any: Vec::new(),
         subrc: Vec::new(),
         constant: c.constant.map(|v| v != negated),
     })
@@ -4687,7 +4698,14 @@ fn guard_subrc(body: &mut [m::Step]) {
         return;
     }
     walk_mut(body, &mut |s| {
-        for g in &mut s.guards {
+        let guards = s.guards.iter_mut();
+        for g in guards.flat_map(|g| {
+            if g.any.is_empty() {
+                std::slice::from_mut(g)
+            } else {
+                &mut g.any[..]
+            }
+        }) {
             let checked = set_by
                 .get(&g.statement)
                 .or_else(|| case_of.get(&g.statement).and_then(|c| set_by.get(c)));
@@ -4698,70 +4716,234 @@ fn guard_subrc(body: &mut [m::Step]) {
     });
 }
 
-/// Whether the steps end with a jump out of their block.
-fn exits(steps: &[m::Step]) -> bool {
-    steps.last().is_some_and(|s| is_jump(kind_of(s)))
+/// A branch of an IF, CASE or the like.
+struct Branch {
+    /// holds when the branch runs and none before it did; none for ELSE and
+    /// WHEN OTHERS, or where the condition is not known
+    condition: Option<m::Guard>,
+    /// ELSE or WHEN OTHERS
+    otherwise: bool,
+    /// what holds when the branch reaches its end; none when it never does
+    end: Option<Vec<m::Guard>>,
 }
 
-/// Fills the guards of the steps, given the guards of their block.
-fn guards(steps: &mut [m::Step], outer: &[m::Guard]) {
+/// At least one of the conditions holds.
+fn any_of(statement: u32, mut any: Vec<m::Guard>) -> m::Guard {
+    if any.len() == 1 {
+        return any.remove(0);
+    }
+    let constant = if any.iter().any(|g| g.constant == Some(true)) {
+        Some(true)
+    } else if any.iter().all(|g| g.constant == Some(false)) {
+        Some(false)
+    } else {
+        None
+    };
+    let texts: Vec<String> = any
+        .iter()
+        .map(|g| {
+            if g.negated {
+                format!("NOT ( {} )", g.text)
+            } else if has_word(&g.text, &["AND", "EQUIV"]) {
+                format!("( {} )", g.text)
+            } else {
+                g.text.clone()
+            }
+        })
+        .collect();
+    m::Guard {
+        statement,
+        negated: false,
+        text: texts.join(" OR "),
+        any,
+        subrc: Vec::new(),
+        constant,
+    }
+}
+
+/// Whether a condition has one of the words outside of its literals.
+pub(crate) fn has_word(text: &str, words: &[&str]) -> bool {
+    let mut quote: Option<char> = None;
+    text.split_whitespace().any(|w| {
+        let outside = quote.is_none();
+        for ch in w.chars() {
+            match quote {
+                Some(q) if ch == q => quote = None,
+                None if matches!(ch, '\'' | '`') => quote = Some(ch),
+                _ => {}
+            }
+        }
+        outside && words.iter().any(|x| w.eq_ignore_ascii_case(x))
+    })
+}
+
+/// What holds after an IF, CASE or the like, given its branches; none when
+/// each of them leaves the block. `exclusive`: at most one of the conditions
+/// can hold, as with the values of a CASE.
+fn after_branches(statement: u32, branches: Vec<Branch>, exclusive: bool) -> Option<Vec<m::Guard>> {
+    if branches.iter().all(|b| b.end.is_none()) && branches.iter().any(|b| b.otherwise) {
+        return None;
+    }
+    // the only branch that may go on is the one that ran
+    let only = branches.iter().any(|b| b.otherwise)
+        && branches.iter().filter(|b| b.end.is_some()).count() == 1;
+    // the conditions of the branches so far that may go on; none when one of
+    // them is not known. A branch that left needs no mention: that its
+    // condition was false is a guard of its own
+    let mut staying: Option<Vec<m::Guard>> = Some(Vec::new());
+    let mut left: Vec<m::Guard> = Vec::new();
+    let mut inner: Vec<m::Guard> = Vec::new();
+    for b in branches {
+        // one of these holds unless the branch ran
+        let not_run: Option<Vec<m::Guard>> = match &b.condition {
+            _ if only && b.end.is_some() => Some(Vec::new()),
+            _ if b.otherwise => staying.clone(),
+            None => None,
+            Some(c) => {
+                let mut not = c.clone();
+                not.negated = !not.negated;
+                not.constant = not.constant.map(|v| !v);
+                if exclusive {
+                    Some(vec![not])
+                } else {
+                    staying.clone().map(|mut s| {
+                        s.push(not);
+                        s
+                    })
+                }
+            }
+        };
+        match (&b.end, not_run) {
+            (None, Some(any)) => {
+                // one of the other values: says more than which it is not
+                if exclusive && b.otherwise {
+                    left.clear();
+                }
+                left.push(any_of(statement, any));
+            }
+            (Some(end), Some(any)) => {
+                for g in end {
+                    let mut any = any.clone();
+                    if g.any.is_empty() {
+                        any.push(g.clone());
+                    } else {
+                        any.extend(g.any.iter().cloned());
+                    }
+                    inner.push(any_of(statement, any));
+                }
+            }
+            (_, None) => {}
+        }
+        if b.end.is_some() {
+            staying = match (staying, b.condition) {
+                (Some(mut s), Some(c)) => {
+                    s.push(c);
+                    Some(s)
+                }
+                _ => None,
+            };
+        }
+    }
+    left.extend(inner);
+    Some(left)
+}
+
+/// Fills the guards of the steps, given the guards of their block; returns
+/// what else holds when the end of the block is reached, none when it never
+/// is.
+fn guards(steps: &mut [m::Step], outer: &[m::Guard]) -> Option<Vec<m::Guard>> {
     // guards from CHECK and early exits for the following steps
     let mut pending: Vec<m::Guard> = Vec::new();
+    let mut reached = true;
     let mut i = 0;
     while i < steps.len() {
         let base: Vec<m::Guard> = outer.iter().chain(&pending).cloned().collect();
         let kind = kind_of(&steps[i]);
-        match kind {
+        let id = steps[i].id;
+        let mut end = i + 1;
+        let after = match kind {
             K::If => {
-                let mut end = i + 1;
                 while end < steps.len() && matches!(kind_of(&steps[end]), K::ElseIf | K::Else) {
                     end += 1;
                 }
-                let mut prior: Vec<m::Guard> = Vec::new();
-                let mut all_exit = true;
-                let mut has_else = false;
-                for b in &mut steps[i..end] {
-                    b.guards = base.iter().chain(&prior).cloned().collect();
-                    let mut inner = b.guards.clone();
-                    inner.extend(guard_of(b, false));
-                    guards(&mut b.children, &inner);
-                    match guard_of(b, true) {
-                        Some(g) => prior.push(g),
-                        None => has_else = true,
-                    }
-                    all_exit &= exits(&b.children);
-                }
-                if all_exit && !has_else {
-                    pending.extend(prior);
-                }
-                i = end;
-                continue;
+                let branches = branches(&mut steps[i..end], &base);
+                after_branches(id, branches, false)
             }
             K::Case | K::CaseType => {
                 steps[i].guards = base.clone();
-                let mut prior: Vec<m::Guard> = Vec::new();
-                for w in &mut steps[i].children {
-                    w.guards = base.iter().chain(&prior).cloned().collect();
-                    let mut inner = w.guards.clone();
-                    inner.extend(guard_of(w, false));
-                    guards(&mut w.children, &inner);
-                    prior.extend(guard_of(w, true));
+                let branches = branches(&mut steps[i].children, &base);
+                after_branches(id, branches, kind == K::Case)
+            }
+            K::Try => {
+                steps[i].guards = base.clone();
+                let body = guards(&mut steps[i].children, &base);
+                // what holds after each CATCH that goes on
+                let mut caught: Vec<Vec<m::Guard>> = Vec::new();
+                while end < steps.len() && matches!(kind_of(&steps[end]), K::Catch | K::Cleanup) {
+                    let s = &mut steps[end];
+                    s.guards = base.clone();
+                    let catch = kind_of(s) == K::Catch;
+                    let condition = guard_of(s, false).filter(|_| catch);
+                    let mut inner = base.clone();
+                    inner.extend(condition.clone());
+                    if let Some(after) = guards(&mut s.children, &inner).filter(|_| catch) {
+                        caught.push(condition.into_iter().chain(after).collect());
+                    }
+                    end += 1;
                 }
+                match (body, caught.len()) {
+                    (body, 0) => body,
+                    (None, 1) => caught.pop(),
+                    // the TRY block may have ended anywhere
+                    _ => Some(Vec::new()),
+                }
+            }
+            // the body may run
+            K::At | K::OnChange => {
+                let branches = branches(&mut steps[i..end], &base);
+                after_branches(id, branches, false)
             }
             _ => {
                 steps[i].guards = base.clone();
                 let mut inner = base;
-                if matches!(kind, K::While | K::Loop | K::Catch | K::At | K::OnChange) {
+                if matches!(kind, K::While | K::Loop) {
                     inner.extend(guard_of(&steps[i], false));
                 }
-                guards(&mut steps[i].children, &inner);
-                if kind == K::Check {
-                    pending.extend(guard_of(&steps[i], false));
+                let body = guards(&mut steps[i].children, &inner);
+                match kind {
+                    K::Check => Some(guard_of(&steps[i], false).into_iter().collect()),
+                    K::TestSeam => body,
+                    _ if leaves(&steps[i]) => None,
+                    _ => Some(Vec::new()),
                 }
             }
+        };
+        match after {
+            Some(g) => pending.extend(g),
+            None => reached = false,
         }
-        i += 1;
+        i = end;
     }
+    reached.then_some(pending)
+}
+
+/// The branches of an IF or CASE, their guards filled.
+fn branches(steps: &mut [m::Step], base: &[m::Guard]) -> Vec<Branch> {
+    let mut prior: Vec<m::Guard> = Vec::new();
+    let mut out = Vec::new();
+    for b in steps {
+        b.guards = base.iter().chain(&prior).cloned().collect();
+        let mut inner = b.guards.clone();
+        inner.extend(guard_of(b, false));
+        let end = guards(&mut b.children, &inner);
+        prior.extend(guard_of(b, true));
+        out.push(Branch {
+            condition: guard_of(b, false),
+            otherwise: matches!(kind_of(b), K::Else | K::WhenOthers),
+            end,
+        });
+    }
+    out
 }
 
 // ----- control flow ----------------------------------------------------------
@@ -4885,6 +5067,7 @@ impl Flow {
                 self.edge(id, body, Some("iterate"));
                 self.edge(id, follow, Some("done"));
             }
+            K::Leave if !leaves(s) => self.edge(id, follow, None),
             K::Return | K::Leave | K::Stop | K::Reject => self.edge(id, None, None),
             K::Exit => self.edge(id, scope.loop_exit.unwrap_or(None), None),
             K::Continue => self.edge(id, scope.loop_head, None),
@@ -5287,7 +5470,12 @@ fn effects(body: &[m::Step]) -> Vec<m::Effect> {
                 }
             }
             // the conditions deciding whether the step runs
-            todo.extend(s.guards.iter().map(|g| (g.statement, String::new())));
+            for g in &s.guards {
+                if g.any.is_empty() {
+                    todo.push((g.statement, String::new()));
+                }
+                todo.extend(g.any.iter().map(|g| (g.statement, String::new())));
+            }
             todo.extend(case_of.get(&id).map(|c| (*c, String::new())));
         }
     };
@@ -5599,6 +5787,164 @@ ENDCLASS.
         assert_eq!(texts, [(false, "p > 0"), (true, "p = 1"), (true, "p = 2")]);
         assert_eq!(p.effects[0].name, "x");
         assert_eq!(p.effects[0].inputs, ["p"]);
+    }
+
+    /// The texts of the guards of a statement, `not` before negated ones.
+    fn when(body: &[m::Step], text: &str) -> Vec<String> {
+        let guards = &find(body, text).guards;
+        guards
+            .iter()
+            .map(|g| format!("{}{}", if g.negated { "not " } else { "" }, g.text))
+            .collect()
+    }
+
+    #[test]
+    fn branches_that_leave_guard_what_follows() {
+        let l = logic(
+            "FORM f USING p q.
+  CASE p.
+    WHEN 'S'.
+      RETURN.
+    WHEN 'F' OR 'P'.
+      x = 1.
+  ENDCASE.
+  x = 2.
+  CASE q.
+    WHEN 'S'.
+      RETURN.
+    WHEN 'F'.
+      x = 3.
+    WHEN 'P'.
+      CHECK x = 4.
+    WHEN OTHERS.
+      RAISE EXCEPTION TYPE cx.
+  ENDCASE.
+  x = 5.
+ENDFORM.
+FORM g USING p q.
+  IF p = 1.
+    x = 1.
+  ELSEIF q = 1.
+    RETURN.
+  ENDIF.
+  x = 2.
+  IF p = 2.
+    IF q = 2 AND x = 2.
+      RETURN.
+    ENDIF.
+  ENDIF.
+  x = 3.
+ENDFORM.
+FORM h USING p q.
+  IF p = 1.
+    CHECK q = 1.
+  ELSE.
+    RETURN.
+  ENDIF.
+  x = 1.
+  LEAVE TO LIST-PROCESSING.
+  x = 2.
+ENDFORM.",
+        );
+        let f = &procedure(&l, "f").body;
+        assert_eq!(when(f, "x = 2"), ["not p = 'S'"]);
+        assert_eq!(
+            when(f, "x = 5"),
+            [
+                "not p = 'S'",
+                "q = 'F' OR q = 'P'",
+                "NOT ( q = 'P' ) OR x = 4"
+            ]
+        );
+        // the effect depends on what the conditions read
+        assert_eq!(procedure(&l, "f").effects[0].inputs, ["p", "q"]);
+        let g = &procedure(&l, "g").body;
+        assert_eq!(when(g, "x = 2"), ["p = 1 OR NOT ( q = 1 )"]);
+        let any = &find(g, "x = 3").guards[1].any;
+        assert_eq!(any.len(), 2);
+        assert!(any.iter().all(|g| g.negated));
+        assert_eq!(any[1].text, "q = 2 AND x = 2");
+        let h = &procedure(&l, "h").body;
+        assert_eq!(when(h, "x = 2"), ["p = 1", "q = 1"]);
+    }
+
+    #[test]
+    fn leaving_a_try_block_guards_what_follows() {
+        let l = logic(
+            "FORM f USING p q.
+  TRY.
+      IF p = 1.
+        RETURN.
+      ENDIF.
+    CATCH cx_a.
+      RETURN.
+  ENDTRY.
+  x = 1.
+  TRY.
+      IF q = 1.
+        RETURN.
+      ENDIF.
+    CATCH cx_a.
+      y = 1.
+  ENDTRY.
+  x = 2.
+  TRY.
+      y = 2.
+      RETURN.
+    CATCH cx_b.
+      y = 3.
+  ENDTRY.
+  x = 3.
+ENDFORM.",
+        );
+        let f = &l.procedures[0].body;
+        assert_eq!(when(f, "x = 1"), ["not p = 1"]);
+        // the exception may come before the RETURN is decided
+        assert_eq!(when(f, "x = 2"), ["not p = 1"]);
+        assert_eq!(when(f, "x = 3").len(), 2);
+        assert!(when(f, "x = 3")[1].to_lowercase().contains("cx_b"));
+    }
+
+    #[test]
+    fn forms_of_the_group_of_a_function_module() {
+        use abap_source::MemoryProvider;
+        let mut p = MemoryProvider::new();
+        p.insert(
+            SourceRef::function_module("Z_FM"),
+            "FUNCTION z_fm.
+  PERFORM save.
+  PERFORM unknown.
+ENDFUNCTION.",
+        );
+        p.insert_function_group("Z_FM", "ZGRP");
+        p.insert(SourceRef::program("SAPLZGRP"), "INCLUDE lzgrpf01.");
+        p.insert(
+            SourceRef::program("LZGRPF01"),
+            "FORM save.
+  UPDATE ztab SET a = 1.
+ENDFORM.",
+        );
+        let ws = Workspace::new(Box::new(p));
+        let fm = SourceRef::function_module("Z_FM");
+        // the group is another source: not loaded without following calls
+        let near = &ws.logic(&fm, 0).procedures[0];
+        assert_eq!(
+            open(near),
+            [
+                (None, "save", m::Unresolved::Depth),
+                (None, "unknown", m::Unresolved::Depth)
+            ]
+        );
+        assert_eq!(near.not_followed[0].program.as_deref(), Some("saplzgrp"));
+        let far = &ws.logic(&fm, 1).procedures[0];
+        assert_eq!(open(far), [(None, "unknown", m::Unresolved::Missing)]);
+        assert_eq!(effect(far, "ZTAB").scope, m::DataScope::Database);
+        // and in the call graph
+        let graph = ws.call_graph(&[fm], 1);
+        assert_eq!(
+            graph.calls.iter().map(|c| c.resolved).collect::<Vec<_>>(),
+            [true, false]
+        );
     }
 
     #[test]

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Guards after a branch that leaves:** a step in `logic` lacked conditions when only some branches of an IF before it end in RETURN, RAISE or the like, when a branch of a CASE does, or when the statement leaving is nested deeper; nothing said so. After `CASE x. WHEN 'S'. RETURN. ... ENDCASE.` the statements now have the guard `x = 'S'` negated. Where they go on in one of several cases, the guard has the new field `any`: at least one of its conditions holds, like `x = 'A' OR x = 'B'` after a WHEN OTHERS that raises an exception. `text` has them joined by OR, `negated` is false. Effects have what these conditions read among their `inputs`. On every procedure of the corpus the guards are checked against the control flow, in both directions.
+- **Forms of the function group:** a function module analyzed by itself or followed from a caller did not find the forms of its group (`PERFORM save.` with the form in `LZGRPF01`): the call was `missing`, and the tables the form writes were not among the effects. The call now names the main program of the group in `program`, and is followed like any call into another object, in `logic` and the call graph. A host's `query` function is asked for the group in TFDIR when a function module calls such a form.
+- **Conditions with OR in the text of `logic`** are in parentheses where they are joined with others by AND.
+- **`LEAVE TO LIST-PROCESSING`** does not leave the procedure: the statements after it run.
+
 ## 0.8.0
 
 `logic` names the calls it did not follow, every component a statement reads and writes, and the tables written by function modules like `HR_INFOTYPE_OPERATION`; calls have their arguments. The ADT cache keeps complete answers only, and the MCP server speaks the current protocol. Syntax errors and releases follow newer ABAP and the syntax check of SAP's trial system. On a corpus of 4,110 files `calls` takes 9% longer than in 0.7.1, now with the arguments, `statements` 4% and `logic` 2%; `call_graph` takes 14% less, `parse` 8% and `logic` across objects 4%.

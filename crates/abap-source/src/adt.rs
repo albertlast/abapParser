@@ -1072,9 +1072,21 @@ impl SourceProvider for AdtProvider {
                 )? {
                     return Ok(Some(s));
                 }
-                self.source(
+                if let Some(s) = self.source(
                     r,
                     &format!("/sap/bc/adt/programs/includes/{name}/source/main"),
+                )? {
+                    return Ok(Some(s));
+                }
+                // the main program of a function group is the source of the
+                // group
+                let Some(group) = crate::fs::group_of_main_program(&r.name) else {
+                    return Ok(None);
+                };
+                let group = encode(&group);
+                self.source(
+                    r,
+                    &format!("/sap/bc/adt/functions/groups/{group}/source/main"),
                 )
             }
             (ObjectKind::Clas, None) => {
@@ -2047,6 +2059,19 @@ mod tests {
             !paths.iter().any(|p| p.contains("/ddic/tables/")),
             "{paths:?}"
         );
+    }
+
+    #[test]
+    fn main_program_of_a_function_group() {
+        let (url, _) = serve(vec![(
+            "/sap/bc/adt/functions/groups/zgrp/source/main",
+            200,
+            "INCLUDE lzgrptop.",
+        )]);
+        let adt = AdtProvider::new(AdtConfig::new(&url, "user", "secret"));
+        let fetch = |name: &str| adt.fetch(&SourceRef::program(name)).unwrap();
+        assert_eq!(fetch("SAPLZGRP").unwrap().text, "INCLUDE lzgrptop.");
+        assert!(fetch("ZGRP").is_none());
     }
 
     #[test]

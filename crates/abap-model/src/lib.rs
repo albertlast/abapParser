@@ -1182,12 +1182,18 @@ pub struct TableAccess {
 /// A condition that holds when a step runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Guard {
-    /// the step with the condition, e.g. an IF, WHEN or CHECK
+    /// the step with the condition, e.g. an IF, WHEN or CHECK; with `any`
+    /// the IF or CASE with the branch that leaves
     pub statement: u32,
     /// the condition is false, e.g. in ELSE or after `IF x. RETURN. ENDIF.`
     pub negated: bool,
-    /// the condition as written
+    /// the condition as written; with `any` its conditions joined by OR
     pub text: String,
+    /// at least one of these conditions holds, after a branch that leaves
+    /// the block only in some cases: `a = 1` false or `b = 2` false after
+    /// `IF a = 1. IF b = 2. RETURN. ENDIF. ENDIF.`
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub any: Vec<Guard>,
     /// the condition checks `sy-subrc`: the statements that may have set
     /// the value it checks, like the READ TABLE before `IF sy-subrc = 0`
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
@@ -1211,7 +1217,10 @@ pub struct Step {
     /// condition of IF, ELSEIF, WHEN, WHILE, CHECK, LOOP ... WHERE, CATCH ...
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition: Option<Condition>,
-    /// all conditions that hold when the step runs, outermost first
+    /// all conditions that hold when the step runs, outermost first: those
+    /// of the blocks around it, and those that let the statements before it
+    /// go on, like `x` false after `IF x. RETURN. ENDIF.`; not what a
+    /// RETURN in a loop before it means
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub guards: Vec<Guard>,
     /// data read, changed operands included; each component is an entry,

@@ -1,0 +1,95 @@
+[
+  {
+    "id": "hire-writes",
+    "code": "tools/llm-test/code/hire",
+    "kind": "effects through calls",
+    "question": "Which database tables can be changed when the method PROCESS of class ZCL_HIRE_RETURN runs, for any value of its parameters? Include the changes made by everything it calls, directly or indirectly. Leave out tables that are only read.",
+    "format": "the names of the database tables",
+    "answer": ["ZHIRE_ARCH", "ZHIRE_CLAIM", "ZHIRE_CONTRACT", "ZHIRE_INVOICE", "ZHIRE_JOURNAL", "ZHIRE_STOCK"],
+    "why": "ZHIRE_ITEM is an internal table in CHECK_ITEMS; ZHIRE_BLOCK and ZHIRE_STAT are written by code PROCESS does not reach."
+  },
+  {
+    "id": "hire-modes",
+    "code": "tools/llm-test/code/hire",
+    "kind": "conditions",
+    "question": "The method PROCESS of class ZCL_HIRE_RETURN is called for an existing contract with open items. For which values of IV_MODE is a record inserted into the database table ZHIRE_ARCH?",
+    "format": "the one-character values of IV_MODE, without quotes",
+    "answer": ["C", "F", "O"],
+    "why": "S returns in PROCESS, P returns in CLOSE, L fails the CHECK in ARCHIVE, other values raise an exception."
+  },
+  {
+    "id": "azure-callers",
+    "code": "tests/corpus/abap-sdk-for-azure/src",
+    "kind": "callers",
+    "question": "Which methods call the method READ_KEY that is defined in class ZCL_ADF_SERVICE? Leave out test classes, and calls of other methods that have the same name.",
+    "format": "the calling methods as CLASS->METHOD, with the class that contains the call",
+    "answer": [
+      "ZCL_ADF_SERVICE->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_AAD->GET_AAD_TOKEN_CLNT_CRED",
+      "ZCL_ADF_SERVICE_AZUREOPENAI->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_BLOB->DECODE_ADF_SAS_KEY",
+      "ZCL_ADF_SERVICE_BLOB->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_COSMOSDB->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_EVENTGRID->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_EVENTHUB->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_FILES->GET_SAS_TOKEN",
+      "ZCL_ADF_SERVICE_KEYVAULT->GET_AAD_TOKEN",
+      "ZCL_ADF_SERVICE_OMS_LA->GENERATE_SIGNATURE",
+      "ZCL_ADF_SERVICE_SERVICEBUS->GET_SAS_TOKEN"
+    ],
+    "why": "ZCL_ADF_MANAGE_INTERFACE_KEY and ZCL_SSF_UTILITY have a READ_KEY of their own; the calls in READ_KEY and READ_SSF_KEY of ZCL_ADF_SERVICE go to the former."
+  },
+  {
+    "id": "abapgit-delete",
+    "code": "tests/corpus/abapgit/src",
+    "kind": "effects through calls",
+    "question": "The method ZIF_ABAPGIT_OBJECT~DELETE of class ZCL_ABAPGIT_OBJECT_TABL runs. Which database tables can be read or changed by ABAP SQL statements, and which function modules can be called, in this method and all methods of this code base it calls, directly or indirectly? Leave out what the function modules do themselves and what the exception classes (ZCX_...) do.",
+    "format": "the names of the database tables and of the function modules, in one list",
+    "answer": [
+      "DD02L",
+      "DOKIL",
+      "EDISEGMENT",
+      "TCDRS",
+      "TDDAT",
+      "DD_GET_NAMETAB_HEADER",
+      "DOCU_DEL",
+      "RS_DD_DELETE_OBJ",
+      "SEGMENT_DELETE"
+    ],
+    "why": "EXISTS, IS_IDOC_SEGMENT, DELETE_IDOC_SEGMENT, DELETE_DDIC, DELETE_EXTRAS, and DELETE_LONGTEXTS through the factory and ZIF_ABAPGIT_LONGTEXTS."
+  },
+  {
+    "id": "azure-aad-callers",
+    "code": "tests/corpus/abap-sdk-for-azure/src",
+    "kind": "callers",
+    "question": "Which methods and reports directly call the method GET_AAD_TOKEN of class ZCL_ADF_SERVICE_AAD? Other classes have methods with the same name: leave out calls of those. Leave out test classes.",
+    "format": "the callers, a method as CLASS->METHOD with the class that contains the call, a report as its program name",
+    "answer": [
+      "ZADF_DEMO_AZURE_AAD",
+      "ZADF_DEMO_AZURE_GRAPH",
+      "ZADF_DEMO_AZURE_SERVICEBUS",
+      "ZADF_EVENTGRID_AAD_DEMO",
+      "ZCL_ADF_SERVICE_REPROCESS->GET_AAD_TOKEN",
+      "ZCL_O365_SERVICE_SHAREPOINT->GET_AAD_TOKEN"
+    ],
+    "why": "The classes for Cosmos DB, key vault, reprocessing and SharePoint have a GET_AAD_TOKEN of their own; ZCL_REST_UTILITY_CLASS calls the one of ZCL_ADF_SERVICE_REPROCESS."
+  },
+  {
+    "id": "abapgit-class-tables",
+    "code": "tests/corpus/abapgit/src",
+    "kind": "effects through calls",
+    "question": "The method ZIF_ABAPGIT_OBJECT~DESERIALIZE of class ZCL_ABAPGIT_OBJECT_CLAS runs for a class (object type CLAS), for any of its deserialization steps. Which database tables can be changed by ABAP SQL statements in this method and all methods of this code base it calls, directly or indirectly? Leave out tables that are only read, and what function modules do.",
+    "format": "the names of the database tables",
+    "answer": ["PROGDIR", "SEOCLASSDF", "SEOCLASSTX", "SEOCOMPOTX", "SEOSUBCOTX", "SEO_CS_CACHE"],
+    "why": "SEOCLASSDF in DESERIALIZE_EXCEPTIONS, the three text tables in ZCL_ABAPGIT_OO_BASE, SEO_CS_CACHE (dynamic) in UPDATE_CS_NUMBER_OF_METHODS of ZCL_ABAPGIT_OO_CLASS, PROGDIR in INSERT_REPORT of ZCL_ABAPGIT_SAP_REPORT."
+  },
+  {
+    "id": "checks-used-objects",
+    "code": "tests/corpus/abapOpenChecks/src",
+    "kind": "conditions",
+    "question": "The method RESOLVE_PROG_VIA_WBCROSSGT of class ZCL_AOC_DEPENDENCIES reads rows of the table WBCROSSGT. Assume that every class named here exists, and that every other name is found by FIND_TYPE. For which of these rows is an entry appended to RT_USED? A: OTYPE DA, NAME SY\\ST:UCOMM. B: OTYPE DA, NAME ABAP_TRUE. C: OTYPE DA, NAME ZCL_FOO\\ME:RUN. D: OTYPE TY, NAME ABAP_ENCODING. E: OTYPE TY, NAME ZCL_FOO\\TY:TY_DATA. F: OTYPE ME, NAME ICON_READER\\ME:READ, where ICON_READER is a class. G: OTYPE TK, NAME ZTYPES. H: OTYPE DA, NAME ICON_OKAY. I: OTYPE EV, NAME CL_GUI_ALV_GRID\\EV:USER_COMMAND. J: OTYPE TY, NAME SYST\\TY:UCOMM. K: OTYPE DA, NAME MARA. L: OTYPE TY, NAME SEOP_SOURCE.",
+    "format": "the letters of these rows",
+    "answer": ["C", "E", "F", "I", "K"],
+    "why": "A, B, G and J leave the loop in the CASE; D, H and L by the list of type pools, which does not apply to F, whose type is known by then."
+  }
+]
