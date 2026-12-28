@@ -39,7 +39,7 @@ export interface BlockRef {
 export interface Call {
   /** the actual parameters of a call of a function module, method, form or constructor, in the order written; none for dynamic calls */
   arguments?: CallArgument[];
-  /** BAdI called with `CALL BADI`, when its definition is known; `class` is then its interface */
+  /** BAdI called with `CALL BADI`, when its definition is known; `class` is then its interface. Of `cl_exithandler=>get_instance` the classic BAdI its `exit_name` names */
   badi?: string;
   /** class or interface of a method or constructor, when known */
   class?: string;
@@ -49,7 +49,7 @@ export interface Call {
   from?: BlockRef;
   /** the class of the target inherits from or implements types that are not in the sources, e.g. SAP standard classes; an unresolved method may be defined there */
   hierarchy_incomplete: boolean;
-  /** classes that run for a BAdI call, `CALL BADI` or a method of the interface of a classic BAdI: those of its active implementations, else its fallback class; upper case, as far as the sources tell */
+  /** classes that run for a BAdI call, `CALL BADI` or a method of the interface of a classic BAdI, or whose instance `cl_exithandler=>get_instance` gives: those of its active implementations, else its fallback class; upper case, as far as the sources tell */
   implementations?: string[];
   /** `=>`, a static method */
   is_static: boolean;
@@ -312,6 +312,8 @@ export interface DbAccess {
   /** path expressions of columns, like `\_text-name`: the entities the associations lead to are read too. Those of data sources are in their `path` */
   association_paths?: DbAssociationPath[];
   block?: BlockRef;
+  /** the queries after UNION, INTERSECT or EXCEPT of ABAP SQL, in the order written; `fields`, `where_text`, `group_by` and `having` are those of the first query, `tables`, `joins` and `conditions` those of all */
+  branches?: DbBranch[];
   bypassing_buffer: boolean;
   client_specified: boolean;
   /** a data cluster: `EXPORT ... TO DATABASE` (`modify`), `IMPORT ... FROM DATABASE` and `IMPORT DIRECTORY` (`select`), `DELETE FROM DATABASE` (`delete`); the exported data objects are in `source`, the imported ones in `target` */
@@ -371,6 +373,22 @@ export interface DbAssociationPath {
   path: string;
   /** the CDS entity it starts from, as in the tables; missing where it is not clear which one */
   table?: string;
+}
+
+/** A query of a database access after the first one. */
+export interface DbBranch {
+  /** how many parentheses deeper than the first query it is */
+  depth?: number;
+  /** its result columns, in the order of those of the first query */
+  fields: DbField[];
+  group_by?: DbColumn[];
+  having?: DbCondition[];
+  /** how its rows are combined with those before: `union`, `union all`, `union distinct`, `except` or `intersect` */
+  operator: string;
+  /** the names of its tables, those of subqueries included, as in `tables` */
+  tables: string[];
+  /** WHERE as written */
+  where_text?: string;
 }
 
 /** A data cluster in a database table, `EXPORT ... TO DATABASE dbtab(ar) ID id`. */

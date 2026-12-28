@@ -143,6 +143,7 @@ pub(crate) fn empty_access(kind: K) -> m::DbAccess {
         is_loop: false,
         up_to: None,
         set_operation: false,
+        branches: Vec::new(),
         dynamic: false,
         client_specified: false,
         bypassing_buffer: false,
@@ -179,6 +180,7 @@ struct Query {
     distinct: bool,
     up_to: Option<String>,
     set_operation: bool,
+    branches: Vec<m::DbBranch>,
     dynamic: bool,
     client_specified: bool,
     bypassing_buffer: bool,
@@ -450,26 +452,66 @@ impl<'a> Parser<'a> {
         }
         let close = self.close(s, e);
         let mut q = self.query_expr(s + 1, close);
-        let mut k = close + 1;
+        let k = close + 1;
         if k < e && (self.kw(k, "UNION") || self.kw(k, "INTERSECT") || self.kw(k, "EXCEPT")) {
-            k += 1;
-            while k < e && (self.kw(k, "ALL") || self.kw(k, "DISTINCT")) {
-                k += 1;
-            }
-            let other = self.query_expr(k, e);
-            q.set_operation = true;
-            q.tables.extend(other.tables);
-            q.joins.extend(other.joins);
-            q.paths.extend(other.paths);
-            q.conditions.extend(other.conditions);
-            q.target = q.target.or(other.target);
-            q.dynamic |= other.dynamic;
+            self.combine(&mut q, k, e, 0);
         } else if k < e {
             // INTO etc. after a parenthesized query belongs to the whole statement
             let tail = self.select(k, e);
             q.target = q.target.or(tail.target);
+            if !tail.order_by.is_empty() {
+                q.order_by = tail.order_by;
+            }
+            q.up_to = tail.up_to.or(q.up_to);
         }
         q
+    }
+
+    /// Adds the query after the UNION, INTERSECT or EXCEPT at `i` to those
+    /// before it; `deeper` is what parentheses around it add to its depth:
+    /// nothing when the first query has them too.
+    fn combine(&self, q: &mut Query, i: usize, e: usize, deeper: u32) {
+        let mut operator = self.t[i].text.to_ascii_lowercase();
+        let mut k = i + 1;
+        while k < e && (self.kw(k, "ALL") || self.kw(k, "DISTINCT")) {
+            operator = format!("{operator} {}", self.t[k].text.to_ascii_lowercase());
+            k += 1;
+        }
+        let parentheses = k < e && self.is_open(k);
+        let depth = if parentheses { deeper } else { 0 };
+        let mut other = self.query_expr(k, e);
+        for b in &mut other.branches {
+            b.depth += depth;
+        }
+        let inside = other.branches.iter().map(|b| b.tables.len()).sum::<usize>();
+        let own = other.tables.len().saturating_sub(inside);
+        q.set_operation = true;
+        q.branches.push(m::DbBranch {
+            operator,
+            depth,
+            tables: other.tables[..own].iter().map(|t| t.name.clone()).collect(),
+            fields: other.fields,
+            where_text: other.where_text,
+            group_by: other.group_by,
+            having: other.having,
+        });
+        q.branches.extend(other.branches);
+        q.tables.extend(other.tables);
+        q.joins.extend(other.joins);
+        q.paths.extend(other.paths);
+        q.conditions.extend(other.conditions);
+        q.target = q.target.take().or(other.target);
+        q.dynamic |= other.dynamic;
+        // after the last query they are for the whole result
+        if !parentheses {
+            if q.order_by.is_empty() {
+                q.order_by = other.order_by;
+            }
+            q.up_to = q.up_to.take().or(other.up_to);
+            q.connection = q.connection.take().or(other.connection);
+            q.bypassing_buffer |= other.bypassing_buffer;
+            q.client_specified |= other.client_specified;
+        }
     }
 
     // ---------------------------------------------------------------- queries
@@ -618,18 +660,7 @@ impl<'a> Parser<'a> {
 
         if let Some(rest) = set_rest {
             // UNION [ALL|DISTINCT] SELECT ... or ( SELECT ... )
-            let mut k = rest;
-            while k < end && (self.kw(k, "ALL") || self.kw(k, "DISTINCT")) {
-                k += 1;
-            }
-            let other = self.query_expr(k, end);
-            q.set_operation = true;
-            q.tables.extend(other.tables);
-            q.joins.extend(other.joins);
-            q.paths.extend(other.paths);
-            q.conditions.extend(other.conditions);
-            q.target = q.target.or(other.target);
-            q.dynamic |= other.dynamic;
+            self.combine(&mut q, rest - 1, end, 1);
         }
         q
     }
@@ -1449,6 +1480,7 @@ impl<'a> Parser<'a> {
         a.distinct = q.distinct;
         a.up_to = q.up_to;
         a.set_operation = q.set_operation;
+        a.branches = q.branches;
         a.dynamic = q.dynamic;
         a.client_specified = q.client_specified;
         a.bypassing_buffer = q.bypassing_buffer;

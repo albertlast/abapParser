@@ -274,6 +274,15 @@ impl<P: SourceProvider> SourceProvider for CachedProvider<P> {
         self.lookup("classic_badis", &key, || self.inner.classic_badi(&key))
     }
 
+    fn exit_interface(&self, exit: &str) -> Result<Option<String>> {
+        let key = exit.to_ascii_uppercase();
+        self.lookup("exit_interfaces", &key, || self.inner.exit_interface(&key))
+    }
+
+    fn infotype_tables(&self) -> Result<Option<HashMap<String, crate::InfotypeTables>>> {
+        self.lookup("infotype_tables", "T777D", || self.inner.infotype_tables())
+    }
+
     fn subclasses(&self, class: &str) -> Result<Vec<String>> {
         let key = class.to_ascii_uppercase();
         self.lookup("subclasses", &key, || self.inner.subclasses(&key))

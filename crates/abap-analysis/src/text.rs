@@ -647,6 +647,13 @@ fn call(c: &m::Call) -> String {
             Some(b) if o == "BADI" => format!("BADI {b}"),
             _ => o.clone(),
         })
+        // cl_exithandler=>get_instance with the name of a classic BAdI
+        .chain(
+            c.badi
+                .iter()
+                .filter(|_| !c.options.iter().any(|o| o == "BADI"))
+                .map(|b| format!("BADI {b}")),
+        )
         .chain(
             (!c.implementations.is_empty())
                 .then(|| format!("runs {}", c.implementations.join(" "))),

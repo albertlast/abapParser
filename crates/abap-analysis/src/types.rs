@@ -236,6 +236,8 @@ pub(crate) struct Types<'a> {
     /// the class or interface and the event an event handler is for
     event: Option<(String, String)>,
     inline: RefCell<HashMap<String, m::DataType>>,
+    /// global data declared inline elsewhere in the program
+    globals: Option<&'a HashMap<String, m::DataType>>,
 }
 
 impl<'a> Types<'a> {
@@ -313,6 +315,7 @@ impl<'a> Types<'a> {
             inherited,
             event,
             inline: RefCell::new(HashMap::new()),
+            globals: None,
         }
     }
 
@@ -320,6 +323,17 @@ impl<'a> Types<'a> {
     pub(crate) fn with_classes(mut self, classes: Option<&'a dyn Repository>) -> Self {
         self.classes = classes;
         self
+    }
+
+    /// Global data declared inline elsewhere in the program, with its types.
+    pub(crate) fn with_globals(mut self, globals: &'a HashMap<String, m::DataType>) -> Self {
+        self.globals = Some(globals);
+        self
+    }
+
+    /// The type an inline declaration got.
+    pub(crate) fn declared_inline(&self, name: &str) -> Option<m::DataType> {
+        self.inline.borrow().get(name).cloned()
     }
 
     /// Only the data of the program, for its declarations.
@@ -333,6 +347,7 @@ impl<'a> Types<'a> {
             inherited: None,
             event: None,
             inline: RefCell::new(HashMap::new()),
+            globals: None,
         }
     }
 
@@ -598,6 +613,7 @@ impl<'a> Types<'a> {
             inherited: None,
             event: None,
             inline: RefCell::new(HashMap::new()),
+            globals: None,
         };
         let mut found = scope.declared(d, depth + 1)?;
         for c in components {
@@ -623,6 +639,11 @@ impl<'a> Types<'a> {
         // a table expression `lt[ id = 1 ]` is a line: `~` marks it
         let lower = lines_marked(lower)?;
         let lower = lower.as_str();
+        // a call like `lo->get( iv = zif_x=>gc )`: no path of data, and the
+        // arrows inside its parentheses are not its own
+        if lower.contains('(') {
+            return None;
+        }
         // a component of a structure declared inline, like a group key
         if lower.contains('-') {
             if let Some(ty) = self.inline.borrow().get(lower) {
@@ -776,15 +797,15 @@ impl<'a> Types<'a> {
     }
 
     fn root(&self, name: &str, depth: u32) -> Option<Found<'a>> {
-        if let Some(ty) = self.inline.borrow().get(name) {
-            let decl = match (&ty.kind[..], &ty.name) {
+        let known = |ty: &m::DataType| Found {
+            ty: ty.clone(),
+            decl: match (&ty.kind[..], &ty.name) {
                 ("structure", Some(n)) => self.find(n, true),
                 _ => None,
-            };
-            return Some(Found {
-                ty: ty.clone(),
-                decl,
-            });
+            },
+        };
+        if let Some(ty) = self.inline.borrow().get(name) {
+            return Some(known(ty));
         }
         if let Some(p) = self
             .parameters
@@ -827,6 +848,9 @@ impl<'a> Types<'a> {
             .class
             .clone()
             .and_then(|class| self.member(&class, Member::Attribute(name), depth + 1));
+        if let (None, Some(ty)) = (&inherited, self.globals.and_then(|g| g.get(name))) {
+            return Some(known(ty));
+        }
         Some(Found {
             ty: inherited.or_else(|| constant(name))?,
             decl: None,
@@ -890,6 +914,7 @@ impl<'a> Types<'a> {
             inherited: None,
             event: None,
             inline: RefCell::new(HashMap::new()),
+            globals: None,
         };
         scope.typing(p.typing.as_ref()?, 1).map(|f| f.ty)
     }
@@ -992,6 +1017,7 @@ fn member_in(
         inherited: None,
         event: None,
         inline: RefCell::new(HashMap::new()),
+        globals: None,
     };
     // zif_x~name, directly or through an alias
     let named = match member {

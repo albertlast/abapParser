@@ -22,6 +22,40 @@ pub(crate) enum Reader {
     Planning,
 }
 
+/// What tells the database tables of infotypes: the customizing of a system
+/// (T777D), else the number ranges.
+#[derive(Default)]
+pub(crate) struct Tables<'a>(pub Option<&'a crate::workspace::Workspace>);
+
+impl Tables<'_> {
+    /// The database table of an infotype, see [`table`]; the system's own
+    /// table where it is known.
+    pub(crate) fn table(&self, number: &str, reader: Reader) -> Option<String> {
+        let by_range = table(number, reader)?;
+        let known = self.0.and_then(|ws| ws.infotype_tables(number));
+        let own = known.and_then(|k| match reader {
+            Reader::Applicant => k.applicants,
+            // recruitment has only a table of applicants
+            _ => k.table.or(k.applicants),
+        });
+        Some(own.map_or(by_range, |t| t.to_ascii_uppercase()))
+    }
+}
+
+/// Whether an infotype table is of personnel planning, by its name, also in
+/// a namespace; one of another name is what the number ranges say.
+fn of_planning(table: &str, by_range: &str) -> bool {
+    let name = |t: &str| t.rsplit('/').next().unwrap_or(t).to_string();
+    let kind = |t: &str| {
+        if t.starts_with("HRP") {
+            Some(true)
+        } else {
+            (t.starts_with("PA") || t.starts_with("PB") || t == "TEVEN").then_some(false)
+        }
+    };
+    kind(&name(table)).unwrap_or(by_range.starts_with("HRP"))
+}
+
 /// The database table of an infotype; `None` unless `number` is four
 /// digits. The number range decides: personnel planning (1000 to 1999, and
 /// 5000 to 5999) is in `HRPnnnn`, recruitment (4000 to 4999) in `PBnnnn`,
@@ -115,17 +149,29 @@ pub(crate) fn get_node(file: &File, s: &Statement) -> Option<String> {
 /// database table of each: PNP at `GET PERNR` and PNPCE at `GET PERAS`
 /// those in `PAnnnn`, PCH at `GET OBJEC` those in `HRPnnnn`; not those
 /// declared with `MODE N`.
-pub(crate) fn filled<'a>(node: &str, declared: &'a [Infotype]) -> Vec<(&'a Infotype, String)> {
-    let (reader, prefix) = match node {
-        "pernr" | "peras" => (Reader::Personnel, "PA"),
-        "objec" => (Reader::Planning, "HRP"),
+pub(crate) fn filled<'a>(
+    node: &str,
+    declared: &'a [Infotype],
+    tables: &Tables,
+) -> Vec<(&'a Infotype, String)> {
+    let reader = match node {
+        "pernr" | "peras" => Reader::Personnel,
+        "objec" => Reader::Planning,
         _ => return Vec::new(),
     };
     declared
         .iter()
         .filter(|i| !i.mode_n)
-        .filter_map(|i| table(&i.number, reader).map(|t| (i, t)))
-        .filter(|(_, t)| t.starts_with(prefix) || (reader == Reader::Personnel && t == "TEVEN"))
+        .filter_map(|i| {
+            let t = tables.table(&i.number, reader)?;
+            let planning = of_planning(&t, &table(&i.number, reader)?);
+            // PNP does not read the tables of applicants
+            let read = match reader {
+                Reader::Planning => planning,
+                _ => !planning && !t.starts_with("PB"),
+            };
+            read.then_some((i, t))
+        })
         .collect()
 }
 
@@ -171,6 +217,7 @@ pub(crate) fn infotype_accesses(
     s: &Statement,
     constants: &HashMap<String, String>,
     declared: &[Infotype],
+    tables: &Tables,
 ) -> Vec<m::TableAccess> {
     let words: Vec<&str> = s
         .tokens
@@ -179,7 +226,7 @@ pub(crate) fn infotype_accesses(
         .collect();
     match s.kind {
         K::Get => get_node(file, s)
-            .map(|n| filled(&n, declared))
+            .map(|n| filled(&n, declared, tables))
             .unwrap_or_default()
             .into_iter()
             .map(|(_, t)| read(t))
@@ -212,7 +259,7 @@ pub(crate) fn infotype_accesses(
             fixed
                 .map(str::to_string)
                 .or_else(|| value("infty"))
-                .and_then(|n| table(&n, reader))
+                .and_then(|n| tables.table(&n, reader))
                 .map(|t| access(t, operation))
                 .into_iter()
                 .collect()
@@ -221,7 +268,7 @@ pub(crate) fn infotype_accesses(
         K::MacroCall => match abap_syntax::sap_macro(file, s) {
             Some(("RP-READ-INFOTYPE", used)) => arguments(file, s, used)
                 .get(1)
-                .and_then(|a| table(&number(&join(a), constants), Reader::Personnel))
+                .and_then(|a| tables.table(&number(&join(a), constants), Reader::Personnel))
                 .map(read)
                 .into_iter()
                 .collect(),
@@ -318,7 +365,7 @@ mod tests {
         let declared = infotypes(&symbols);
         file.statements
             .iter()
-            .flat_map(|s| infotype_accesses(&file, s, &constants, &declared))
+            .flat_map(|s| infotype_accesses(&file, s, &constants, &declared, &Tables(None)))
             .map(|t| t.name)
             .collect()
     }
@@ -348,7 +395,7 @@ ENDFUNCTION.",
         let got: Vec<(String, m::AccessKind, m::DbOperation)> = file
             .statements
             .iter()
-            .flat_map(|s| infotype_accesses(&file, s, &constants, &[]))
+            .flat_map(|s| infotype_accesses(&file, s, &constants, &[], &Tables(None)))
             .map(|t| (t.name, t.access, t.operation))
             .collect();
         use m::{AccessKind as A, DbOperation as O};

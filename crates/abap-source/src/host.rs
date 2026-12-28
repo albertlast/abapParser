@@ -261,6 +261,16 @@ impl SourceProvider for FnProvider {
         })
     }
 
+    fn exit_interface(&self, exit: &str) -> Result<Option<String>> {
+        tables::exit_interface(&|l, q| self.select(l, q), exit)
+    }
+
+    fn infotype_tables(
+        &self,
+    ) -> Result<Option<std::collections::HashMap<String, crate::InfotypeTables>>> {
+        tables::infotype_tables(&|l, q| self.select(l, q))
+    }
+
     fn notes(&self) -> Vec<String> {
         let mut notes = self.notes.lock().unwrap().clone();
         let (count, first) = self.not_text.lock().unwrap().clone();
@@ -296,6 +306,7 @@ mod tests {
             }
             "BADI_IMPL" if value("BADI_NAME") == ["ZBADI"] => vec![vec!["ZCL_IMPL"]],
             "BADI_IMPL" if value("BADI_NAME") == ["ZMIGRATED"] => vec![vec!["ZCL_NEW"]],
+            "SXS_INTER" if value("EXIT_NAME") == ["ZEXIT"] => vec![vec!["ZIF_EX_X"]],
             "SXS_INTER" => vec![vec!["ZEXIT"]],
             "SXS_ATTR" => vec![vec!["ZEXIT", "ZCL_EXIT_DEF", "ZMIGRATED"]],
             "SXC_CLASS" => vec![vec!["ZIMP_ON", "ZCL_ON"], vec!["ZIMP_OFF", "ZCL_OFF"]],
@@ -313,6 +324,13 @@ mod tests {
             }
             "SEOMETAREL" => vec![vec!["ZCL_SUB"]],
             "TFDIR" => vec![vec!["Z_FM", "SAPLZGRP"]],
+            "T777D" => {
+                assert_eq!(q.columns, ["INFTY", "DBTAB", "APTAB"]);
+                vec![
+                    vec!["0002", "PA0002", "PB0002"],
+                    vec!["1000", "HRP1000", ""],
+                ]
+            }
             "ENHINCINX" => vec![
                 vec!["ZENH", "1", "D", r"\PR:ZREPORT\EX:ZPOINT\EI", "ZREPORT"],
                 vec!["ZENH", "2", "D", r"\FU:Z_FM\SE:END\EI", "SAPLZGRP"],
@@ -356,6 +374,14 @@ mod tests {
             ["ZCL_A", "ZCL_B", "ZCL_C"]
         );
         assert_eq!(p.subclasses("ZCL_BASE").unwrap(), ["ZCL_SUB"]);
+        assert_eq!(
+            p.exit_interface("zexit").unwrap().as_deref(),
+            Some("ZIF_EX_X")
+        );
+        let infotypes = p.infotype_tables().unwrap().unwrap();
+        assert_eq!(infotypes["0002"].table.as_deref(), Some("PA0002"));
+        assert_eq!(infotypes["0002"].applicants.as_deref(), Some("PB0002"));
+        assert_eq!(infotypes["1000"].applicants, None);
         assert_eq!(p.function_group("z_fm").unwrap().as_deref(), Some("ZGRP"));
         assert_eq!(p.function_group("Z_UNKNOWN").unwrap(), None);
         let hooks = p

@@ -381,6 +381,8 @@ class DbAccess(_DbAccessRequired, total=False):
     association_paths: List[DbAssociationPath]
     """path expressions of columns, like `\_text-name`: the entities the associations lead to are read too. Those of data sources are in their `path`"""
     block: BlockRef
+    branches: List[DbBranch]
+    """the queries after UNION, INTERSECT or EXCEPT of ABAP SQL, in the order written; `fields`, `where_text`, `group_by` and `having` are those of the first query, `tables`, `joins` and `conditions` those of all"""
     cluster: DbCluster
     """a data cluster: `EXPORT ... TO DATABASE` (`modify`), `IMPORT ... FROM DATABASE` and `IMPORT DIRECTORY` (`select`), `DELETE FROM DATABASE` (`delete`); the exported data objects are in `source`, the imported ones in `target`"""
     connection: str
@@ -416,6 +418,25 @@ class DbAssociationPath(_DbAssociationPathRequired, total=False):
     """The associations of a path expression, `\_a\_b` of `c~\_a\_b-field`."""
     table: str
     """the CDS entity it starts from, as in the tables; missing where it is not clear which one"""
+
+
+class _DbBranchRequired(TypedDict):
+    fields: List[DbField]
+    """its result columns, in the order of those of the first query"""
+    operator: str
+    """how its rows are combined with those before: `union`, `union all`, `union distinct`, `except` or `intersect`"""
+    tables: List[str]
+    """the names of its tables, those of subqueries included, as in `tables`"""
+
+
+class DbBranch(_DbBranchRequired, total=False):
+    """A query of a database access after the first one."""
+    depth: int
+    """how many parentheses deeper than the first query it is"""
+    group_by: List[DbColumn]
+    having: List[DbCondition]
+    where_text: str
+    """WHERE as written"""
 
 
 class _DbClusterRequired(TypedDict):

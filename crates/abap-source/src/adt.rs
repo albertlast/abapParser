@@ -1205,6 +1205,16 @@ impl SourceProvider for AdtProvider {
         self.or_note("data definitions", answer)
     }
 
+    fn exit_interface(&self, exit: &str) -> Result<Option<String>> {
+        let answer = tables::exit_interface(&|l, q| self.query(l, q), exit);
+        self.or_note("BAdIs", answer)
+    }
+
+    fn infotype_tables(&self) -> Result<Option<HashMap<String, crate::InfotypeTables>>> {
+        let answer = tables::infotype_tables(&|l, q| self.query(l, q));
+        self.or_note("infotype tables", answer)
+    }
+
     fn view_tables(&self, names: &[String]) -> Result<Option<HashMap<String, Vec<String>>>> {
         let answer = tables::view_tables(&|l, q| self.query(l, q), names);
         self.or_note("dictionary views", answer)

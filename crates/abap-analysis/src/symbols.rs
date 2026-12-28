@@ -500,6 +500,10 @@ impl<'a> Builder<'a> {
                         let name = decl::first_name(file, s, 1)
                             .map(|n| n.0)
                             .unwrap_or_default();
+                        // data of a dialog module is global data
+                        for k in b.start + 1..b.last() {
+                            globals.add(self, k, None);
+                        }
                         let kind = decl::text_after(file, s, 2).to_ascii_lowercase();
                         out.modules.push(m::DialogModule {
                             name,
