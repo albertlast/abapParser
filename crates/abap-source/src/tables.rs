@@ -482,6 +482,39 @@ pub(crate) fn classic_badi(select: Select, interface: &str) -> Result<Option<Bad
     })
 }
 
+/// The interface of a classic BAdI by its name.
+pub(crate) fn exit_interface(select: Select, exit: &str) -> Result<Option<String>> {
+    let exit = exit.to_ascii_uppercase();
+    if !is_name(&exit) {
+        return Ok(None);
+    }
+    let query = Query::new("SXS_INTER", &["INTER_NAME"]).filter("EXIT_NAME", [exit]);
+    Ok(select("classic BAdI definitions", &query)?
+        .and_then(|rows| first_column(rows).into_iter().next()))
+}
+
+/// The database tables of all HR infotypes (T777D), about 1,700 rows on a
+/// system with HR; `None` when the query cannot be answered.
+pub(crate) fn infotype_tables(
+    select: Select,
+) -> Result<Option<std::collections::HashMap<String, crate::InfotypeTables>>> {
+    let query = Query::new("T777D", &["INFTY", "DBTAB", "APTAB"]);
+    let Some(rows) = select("infotype tables", &query)? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        rows.iter()
+            .filter_map(|row| {
+                let tables = crate::InfotypeTables {
+                    table: non_empty(row.get(1)),
+                    applicants: non_empty(row.get(2)),
+                };
+                Some((non_empty(row.first())?, tables))
+            })
+            .collect(),
+    ))
+}
+
 /// The query of the enhancement index for some programs. FULL_NAME is a
 /// long string and not allowed in a condition on SAP_BASIS 750, so it is
 /// only read.

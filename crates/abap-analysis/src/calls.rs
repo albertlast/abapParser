@@ -435,6 +435,9 @@ pub(crate) struct CallExtractor<'a> {
     pub resolver: &'a dyn TypeResolver,
     /// main program, for the names of customer exits
     pub program: Option<String>,
+    /// global data of the program declared inline, see
+    /// [`Self::inline_globals`]
+    pub globals: &'a HashMap<String, ValueType>,
 }
 
 /// The main program named by `REPORT`, `PROGRAM` or `FUNCTION-POOL`.
@@ -448,6 +451,17 @@ pub(crate) fn main_program(symbols: &m::FileSymbols) -> Option<String> {
 }
 
 impl<'a> CallExtractor<'a> {
+    /// The calls of a source that is the whole program.
+    pub fn calls_of_program(&self) -> Vec<m::Call> {
+        let globals = self.inline_globals();
+        CallExtractor {
+            globals: &globals,
+            program: self.program.clone(),
+            ..*self
+        }
+        .calls()
+    }
+
     pub fn calls(&self) -> Vec<m::Call> {
         let blocks = statement_blocks(self.file);
         let constants = crate::db::literal_constants(self.symbols);
@@ -570,6 +584,7 @@ impl<'a> CallExtractor<'a> {
     fn scope(&self, block: Option<&m::BlockRef>, blocks: &[Option<m::BlockRef>]) -> Scope {
         let mut vars: HashMap<String, ValueType> = HashMap::new();
         add_declarations(&mut vars, &self.symbols.declarations);
+        vars.extend(self.globals.iter().map(|(n, t)| (n.clone(), t.clone())));
         let mut class = None;
         if let Some(b) = block {
             match b.kind.as_str() {
@@ -625,9 +640,40 @@ impl<'a> CallExtractor<'a> {
             }
         }
         let mut scope = Scope { vars, class };
-        // inline declarations: DATA(x) = NEW zcl( ) / CAST zcl( ) / call returning a reference
+        self.declare_inline(&mut scope, |i| blocks[i].as_ref() == block);
+        scope
+    }
+
+    /// The global data this source declares inline and what it refers to,
+    /// for the calls on it in other blocks and sources of the program.
+    pub fn inline_globals(&self) -> HashMap<String, ValueType> {
+        let blocks = statement_blocks(self.file);
+        let mut names = crate::context::inline_globals(self.file, &blocks);
+        if names.is_empty() {
+            return HashMap::new();
+        }
+        let mut scope = Scope {
+            vars: self.globals.clone(),
+            class: None,
+        };
+        add_declarations(&mut scope.vars, &self.symbols.declarations);
+        self.declare_inline(&mut scope, |i| {
+            let block = blocks[i].as_ref();
+            block.is_some_and(|b| !crate::context::has_local_data(b))
+        });
+        names.sort();
+        names.dedup();
+        names
+            .into_iter()
+            .filter_map(|n| scope.vars.remove_entry(&n))
+            .collect()
+    }
+
+    /// The inline declarations of the statements `of` picks: `DATA(x) = NEW
+    /// zcl( )`, `CAST zcl( )`, a call returning a reference, CATCH.
+    fn declare_inline(&self, scope: &mut Scope, of: impl Fn(usize) -> bool) {
         for (i, s) in self.file.statements.iter().enumerate() {
-            if blocks[i].as_ref() != block {
+            if !of(i) {
                 continue;
             }
             if s.kind == K::Catch {
@@ -689,13 +735,12 @@ impl<'a> CallExtractor<'a> {
             } else {
                 // a call chain: the type of its result, resolved when used
                 let end = operand_end(rhs, 0).min(rhs.len());
-                self.units_type(&units(rhs, 0, end), &scope, None)
+                self.units_type(&units(rhs, 0, end), scope, None)
             };
             if let Some(c) = class {
                 scope.vars.insert(var, c);
             }
         }
-        scope
     }
 
     fn implementation(&self, class: &str) -> Option<&m::ClassImplementation> {
@@ -1551,8 +1596,9 @@ pub fn calls(source: &str) -> Vec<m::Call> {
         symbols: &symbols,
         resolver: &resolver,
         program: main_program(&symbols),
+        globals: &HashMap::new(),
     }
-    .calls()
+    .calls_of_program()
 }
 
 #[cfg(test)]

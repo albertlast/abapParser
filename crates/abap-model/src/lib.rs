@@ -611,6 +611,12 @@ pub struct DbAccess {
     pub up_to: Option<String>,
     /// UNION, INTERSECT or EXCEPT used
     pub set_operation: bool,
+    /// the queries after UNION, INTERSECT or EXCEPT of ABAP SQL, in the
+    /// order written; `fields`, `where_text`, `group_by` and `having` are
+    /// those of the first query, `tables`, `joins` and `conditions` those of
+    /// all
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub branches: Vec<DbBranch>,
     /// some part is only known at runtime: table, columns or condition
     pub dynamic: bool,
     pub client_specified: bool,
@@ -687,11 +693,13 @@ pub struct Call {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
     /// BAdI called with `CALL BADI`, when its definition is known; `class`
-    /// is then its interface
+    /// is then its interface. Of `cl_exithandler=>get_instance` the classic
+    /// BAdI its `exit_name` names
     #[serde(skip_serializing_if = "Option::is_none")]
     pub badi: Option<String>,
     /// classes that run for a BAdI call, `CALL BADI` or a method of the
-    /// interface of a classic BAdI: those of its active implementations,
+    /// interface of a classic BAdI, or whose instance
+    /// `cl_exithandler=>get_instance` gives: those of its active implementations,
     /// else its fallback class; upper case, as far as the sources tell
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub implementations: Vec<String>,
@@ -1460,6 +1468,28 @@ pub struct CdsDefinition {
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+
+/// A query of a database access after the first one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DbBranch {
+    /// how its rows are combined with those before: `union`, `union all`,
+    /// `union distinct`, `except` or `intersect`
+    pub operator: String,
+    /// how many parentheses deeper than the first query it is
+    #[serde(skip_serializing_if = "is_zero", default)]
+    pub depth: u32,
+    /// the names of its tables, those of subqueries included, as in `tables`
+    pub tables: Vec<String>,
+    /// its result columns, in the order of those of the first query
+    pub fields: Vec<DbField>,
+    /// WHERE as written
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub where_text: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub group_by: Vec<DbColumn>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub having: Vec<DbCondition>,
 }
 
 /// A select of a CDS view after the first one.

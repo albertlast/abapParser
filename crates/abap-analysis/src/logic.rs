@@ -42,10 +42,11 @@ pub fn logic_of(file: &File) -> m::FileLogic {
         symbols: &symbols,
         resolver: &resolver,
         program: crate::calls::main_program(&symbols),
+        globals: &HashMap::new(),
     }
-    .calls();
+    .calls_of_program();
     let attributes = |class: &str| class_attributes(&symbols, None, class);
-    let globals = globals_of(&symbols);
+    let globals = Globals::of(&[file], &symbols, &attributes, None);
     let (procs, _) = build_unit(
         file,
         None,
@@ -54,6 +55,7 @@ pub fn logic_of(file: &File) -> m::FileLogic {
         &attributes,
         calls,
         None,
+        &crate::hr::Tables::default(),
         &|_| Vec::new(),
         &|| false,
     );
@@ -1475,6 +1477,72 @@ fn globals_of(symbols: &m::FileSymbols) -> HashSet<String> {
         .collect()
 }
 
+/// The global data of a program: what is declared at program level, in
+/// event blocks and dialog modules, inline too, by lower case name.
+struct Globals {
+    names: HashSet<String>,
+    /// the types of those declared inline
+    inline: HashMap<String, m::DataType>,
+}
+
+impl Globals {
+    fn of(
+        files: &[&File],
+        symbols: &m::FileSymbols,
+        attributes: &dyn Fn(&str) -> HashSet<String>,
+        classes: Option<&dyn crate::types::Repository>,
+    ) -> Self {
+        let mut out = Globals {
+            names: globals_of(symbols),
+            inline: HashMap::new(),
+        };
+        for file in files {
+            let blocks = statement_blocks(file);
+            let names = crate::context::inline_globals(file, &blocks);
+            if names.is_empty() {
+                continue;
+            }
+            out.names.extend(names.iter().cloned());
+            // a block types its own data; only others need the types here
+            let mut all = blocks.iter().flatten();
+            let first = all.next();
+            if files.len() == 1 && all.all(|b| Some(b) == first) {
+                continue;
+            }
+            for (block, statements) in groups(blocks) {
+                if crate::context::has_local_data(&block) {
+                    continue;
+                }
+                let found: Vec<(String, m::DataType)> = {
+                    let ctx = Ctx::new(file, symbols, &out, attributes, &block, classes);
+                    tree(&ctx, &statements);
+                    names
+                        .iter()
+                        .filter_map(|n| Some((n.clone(), ctx.types.declared_inline(n)?)))
+                        .collect()
+                };
+                for (name, ty) in found {
+                    out.inline.entry(name).or_insert(ty);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Consecutive statements of the same processing block.
+fn groups(blocks: Vec<Option<m::BlockRef>>) -> Vec<(m::BlockRef, Vec<usize>)> {
+    let mut groups: Vec<(m::BlockRef, Vec<usize>)> = Vec::new();
+    for (i, b) in blocks.into_iter().enumerate() {
+        let Some(b) = b else { continue };
+        match groups.last_mut() {
+            Some((r, v)) if *r == b => v.push(i),
+            _ => groups.push((b, vec![i])),
+        }
+    }
+    groups
+}
+
 /// Attributes of a class and its superclasses, lower case; superclasses in
 /// other objects are looked up through the workspace.
 fn class_attributes(
@@ -1513,9 +1581,10 @@ fn class_attributes(
 /// built because the analysis was cancelled.
 fn build_object(ws: &Workspace, object: &Object) -> (Arc<m::FileSymbols>, Vec<Proc>, usize) {
     let symbols = Arc::new(object.symbols.clone());
-    let globals = globals_of(&symbols);
     let calls = ws.object_calls(object);
     let attributes = |class: &str| class_attributes(&symbols, Some(ws), class);
+    let files: Vec<&File> = object.units.iter().map(|u| &u.file).collect();
+    let globals = Globals::of(&files, &symbols, &attributes, Some(ws));
     let mut procs = Vec::new();
     let mut not_built = 0;
     for u in &object.units {
@@ -1533,6 +1602,7 @@ fn build_object(ws: &Workspace, object: &Object) -> (Arc<m::FileSymbols>, Vec<Pr
             &attributes,
             unit_calls,
             Some(ws),
+            &crate::hr::Tables(Some(ws)),
             &|a| ws.path_entities(a),
             &|| ws.cancelled(),
         );
@@ -1552,26 +1622,18 @@ fn build_unit<'a>(
     file: &'a File,
     unit: Option<&str>,
     symbols: &'a m::FileSymbols,
-    globals: &'a HashSet<String>,
+    globals: &'a Globals,
     attributes: &dyn Fn(&str) -> HashSet<String>,
     calls: Vec<m::Call>,
     // classes outside the source, for the types of their members
     classes: Option<&'a dyn crate::types::Repository>,
+    infotype_tables: &crate::hr::Tables,
     // the entities a database access reads through associations
     path_entities: &dyn Fn(&m::DbAccess) -> Vec<String>,
     cancelled: &dyn Fn() -> bool,
 ) -> (Vec<Proc>, usize) {
-    // consecutive statements of the same processing block
-    let mut groups: Vec<(m::BlockRef, Vec<usize>)> = Vec::new();
-    for (i, b) in statement_blocks(file).into_iter().enumerate() {
-        let Some(b) = b else { continue };
-        match groups.last_mut() {
-            Some((r, v)) if *r == b => v.push(i),
-            _ => groups.push((b, vec![i])),
-        }
-    }
     let mut not_built = 0;
-    let mut procs: Vec<Proc> = groups
+    let mut procs: Vec<Proc> = groups(statement_blocks(file))
         .into_iter()
         .filter_map(|(block, statements)| {
             if cancelled() {
@@ -1634,7 +1696,11 @@ fn build_unit<'a>(
     for st in &file.statements {
         let mut found = crate::stores::store_accesses(file, st, &constants);
         found.extend(crate::hr::infotype_accesses(
-            file, st, &constants, &infotypes,
+            file,
+            st,
+            &constants,
+            &infotypes,
+            infotype_tables,
         ));
         if found.is_empty() {
             continue;
@@ -1671,12 +1737,12 @@ fn build_unit<'a>(
         // each with the table it comes from
         let mut filled = vec![(node.clone(), Vec::new())];
         filled.extend(
-            crate::hr::filled(&node, &infotypes)
+            crate::hr::filled(&node, &infotypes, infotype_tables)
                 .into_iter()
                 .map(|(t, db)| (t.table.clone(), vec![db])),
         );
         for (name, tables) in filled {
-            let scope = if globals.contains(&name) {
+            let scope = if globals.names.contains(&name) {
                 m::DataScope::Global
             } else {
                 m::DataScope::Other
@@ -2263,11 +2329,35 @@ struct Ctx<'a> {
     parameters: HashSet<String>,
     attributes: HashSet<String>,
     globals: &'a HashSet<String>,
-    /// data declared in event blocks, dialog modules and at program level,
-    /// which is global data of the program
+    /// data declared in the block when it is global data of the program: in
+    /// most event blocks, dialog modules and at program level
     more_globals: HashSet<String>,
     /// what the data of the procedure is declared as
     types: crate::types::Types<'a>,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(
+        file: &'a File,
+        symbols: &'a m::FileSymbols,
+        globals: &'a Globals,
+        attributes: &dyn Fn(&str) -> HashSet<String>,
+        block: &m::BlockRef,
+        classes: Option<&'a dyn crate::types::Repository>,
+    ) -> Self {
+        let parameters = parameters_of(symbols, block);
+        Ctx {
+            file,
+            locals: HashSet::new(),
+            parameters: parameters.iter().map(|p| p.name.clone()).collect(),
+            attributes: block.class.as_deref().map(attributes).unwrap_or_default(),
+            globals: &globals.names,
+            more_globals: HashSet::new(),
+            types: crate::types::Types::of_block(symbols, block)
+                .with_classes(classes)
+                .with_globals(&globals.inline),
+        }
+    }
 }
 
 /// A procedure with its steps, guards and control flow; the data flow and
@@ -2275,7 +2365,7 @@ struct Ctx<'a> {
 fn procedure<'a>(
     file: &'a File,
     symbols: &'a m::FileSymbols,
-    globals: &'a HashSet<String>,
+    globals: &'a Globals,
     attributes: &dyn Fn(&str) -> HashSet<String>,
     block: m::BlockRef,
     statements: &[usize],
@@ -2292,19 +2382,9 @@ fn procedure<'a>(
         end: span_of(file, &file.statements[last]).end,
     };
 
-    // methods, forms and function modules have local data; what event
-    // blocks and dialog modules declare is global
-    let routine = matches!(block.kind.as_str(), "method" | "form" | "function_module");
+    let routine = crate::context::has_local_data(&block);
     let parameters = parameters_of(symbols, &block);
-    let mut ctx = Ctx {
-        file,
-        locals: HashSet::new(),
-        parameters: parameters.iter().map(|p| p.name.clone()).collect(),
-        attributes: block.class.as_deref().map(attributes).unwrap_or_default(),
-        globals,
-        more_globals: HashSet::new(),
-        types: crate::types::Types::of_block(symbols, &block).with_classes(classes),
-    };
+    let mut ctx = Ctx::new(file, symbols, globals, attributes, &block, classes);
     for i in statements {
         let s = &file.statements[*i];
         if matches!(
@@ -2323,20 +2403,16 @@ fn procedure<'a>(
     }
 
     let mut body = tree(&ctx, statements);
-    // inline declarations too
-    let mut declared = BTreeSet::new();
+    // inline declarations too; variables of FOR and LET are local anywhere
     walk(&body, &mut |s| {
-        for w in &s.writes {
-            if w.declared {
-                declared.insert(w.name.clone());
+        for w in s.writes.iter().filter(|w| w.declared) {
+            if routine || !(declares_inline(w) || ctx.more_globals.contains(&w.name)) {
+                ctx.locals.insert(w.name.clone());
+            } else {
+                ctx.more_globals.insert(w.name.clone());
             }
         }
     });
-    if routine {
-        ctx.locals.extend(declared);
-    } else {
-        ctx.more_globals.extend(declared);
-    }
     walk_mut(&mut body, &mut |s| {
         for a in s.reads.iter_mut().chain(s.writes.iter_mut()) {
             a.scope = ctx.scope(&a.name, a.scope);
@@ -2369,6 +2445,14 @@ fn procedure<'a>(
         not_followed: Vec::new(),
         incomplete_through: Vec::new(),
     })
+}
+
+/// Whether an access is written `DATA(x)`, `FINAL(x)` or
+/// `FIELD-SYMBOL(<x>)`.
+fn declares_inline(w: &m::DataAccess) -> bool {
+    let p = w.path.to_ascii_uppercase();
+    w.declared
+        && (p.starts_with("DATA(") || p.starts_with("FINAL(") || p.starts_with("FIELD-SYMBOL("))
 }
 
 impl Ctx<'_> {
@@ -2490,12 +2574,7 @@ fn step(ctx: &Ctx, i: usize) -> m::Step {
             abap_syntax::operands::Operand::Cond(c) => declare_cond(ctx, &toks, c),
         }
     }
-    let statement_level = |w: &&m::DataAccess| {
-        let p = w.path.to_ascii_uppercase();
-        w.declared
-            && (p.starts_with("DATA(") || p.starts_with("FINAL(") || p.starts_with("FIELD-SYMBOL("))
-    };
-    for w in writes.iter().filter(statement_level) {
+    for w in writes.iter().filter(|w| declares_inline(w)) {
         // DATA( name ): the keyword two tokens before the name
         let at = toks
             .iter()
@@ -5528,7 +5607,9 @@ fn effects(body: &[m::Step]) -> Vec<m::Effect> {
             // SAP, are for the checks that follow
             let undeclared =
                 w.implicit && matches!(w.scope, m::DataScope::Other | m::DataScope::System);
-            if w.scope != m::DataScope::Local && !w.declared && !undeclared {
+            // a start value is no effect, DATA(x) = ... of global data is
+            let start = w.declared && !declares_inline(w);
+            if w.scope != m::DataScope::Local && !start && !undeclared {
                 add(&w.name, w.scope, s.id, w.via.as_ref());
             }
         }
@@ -5631,8 +5712,8 @@ ENDFORM.",
         // building stops when the flag is set: after two procedures
         let file = abap_syntax::parse(source);
         let symbols = crate::symbols_of(&file);
-        let globals = globals_of(&symbols);
         let attributes = |class: &str| class_attributes(&symbols, None, class);
+        let globals = Globals::of(&[&file], &symbols, &attributes, None);
         let asked = std::cell::Cell::new(0);
         let (procs, left) = build_unit(
             &file,
@@ -5642,6 +5723,7 @@ ENDFORM.",
             &attributes,
             Vec::new(),
             None,
+            &crate::hr::Tables::default(),
             &|_| Vec::new(),
             &|| {
                 asked.set(asked.get() + 1);
@@ -6205,6 +6287,88 @@ ENDCLASS.
         let e = effect(start, "gv_total");
         assert_eq!(e.via[0].kind, "form");
         assert_eq!(e.inputs, ["gv_total", "p_n"]);
+    }
+
+    /// Data declared inline outside of routines is global like that of DATA,
+    /// as SAP's syntax check has it; AT SELECTION-SCREEN and GET have data
+    /// of their own.
+    #[test]
+    fn inline_globals() {
+        let program = |event: &str, declaration: &str| {
+            logic(&format!(
+                "REPORT z.\nTABLES pernr.\n{event}\n  {declaration}\n  PERFORM change.\n  IF x = 2.\n    DELETE FROM t001.\n  ENDIF.\nFORM change.\n  x = 2.\nENDFORM."
+            ))
+        };
+        for event in ["", "START-OF-SELECTION.", "INITIALIZATION.", "TOP-OF-PAGE."] {
+            let block = event.trim_end_matches('.');
+            for declaration in ["DATA x TYPE i.\n  x = 1.", "DATA(x) = 1.", "FINAL(x) = 1."] {
+                let l = program(event, declaration);
+                let e = effect(procedure(&l, "change"), "x");
+                assert_eq!(e.scope, m::DataScope::Global, "{event} {declaration}");
+                let p = l.procedures.iter().find(|p| p.block.name == block);
+                let e = effect(p.unwrap(), "x");
+                assert_eq!(e.scope, m::DataScope::Global);
+                assert_eq!(e.via.len(), 1);
+                assert_eq!(e.statements.len(), 2);
+            }
+        }
+        for event in [
+            "AT SELECTION-SCREEN.",
+            "AT SELECTION-SCREEN OUTPUT.",
+            "GET pernr.",
+        ] {
+            for declaration in ["DATA x TYPE i.\n  x = 1.", "DATA(x) = 1."] {
+                let l = program(event, declaration);
+                let p = procedure(&l, event.trim_end_matches('.'));
+                assert!(p.locals.contains(&"x".to_string()), "{event} {declaration}");
+                assert!(p.effects.iter().all(|e| e.name != "x" || !e.via.is_empty()));
+            }
+        }
+        // a dialog module's too; variables of FOR stay in their expression
+        let l = logic(
+            "PROGRAM z.\nMODULE m INPUT.\n  DATA a TYPE i.\n  SELECT * FROM t000 INTO TABLE @DATA(b).\n  DATA(c) = REDUCE i( INIT s = 0 FOR k = 1 UNTIL k > 3 NEXT s = s + k ).\nENDMODULE.\nFORM f.\n  a = 1.\n  CLEAR b.\nENDFORM.",
+        );
+        let f = procedure(&l, "f");
+        assert_eq!(effect(f, "a").scope, m::DataScope::Global);
+        assert_eq!(effect(f, "b").scope, m::DataScope::Global);
+        let module = procedure(&l, "m");
+        let names: Vec<&str> = module.effects.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["b", "c"]);
+    }
+
+    /// Other sources of the program know the type of data declared inline.
+    #[test]
+    fn inline_globals_across_includes() {
+        use abap_source::{MemoryProvider, SourceRef};
+        let mut p = MemoryProvider::new();
+        p.insert(
+            SourceRef::program("ZREPORT"),
+            "REPORT zreport.\nSTART-OF-SELECTION.\n  DATA(go) = NEW zcl_log( ).\n  DATA(gv) = 1.\n  PERFORM write.\n  INCLUDE zreport_f01.",
+        );
+        p.insert(
+            SourceRef::program("ZREPORT_F01"),
+            "FORM write.\n  go->save( ).\n  gv = gv + 1.\nENDFORM.\nFORM other.\n  DATA gv TYPE string.\n  gv = 'x'.\nENDFORM.",
+        );
+        p.insert(
+            SourceRef::class("ZCL_LOG"),
+            "CLASS zcl_log DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS save.\nENDCLASS.\nCLASS zcl_log IMPLEMENTATION.\n  METHOD save.\n    UPDATE zlog SET a = 1.\n  ENDMETHOD.\nENDCLASS.",
+        );
+        let ws = Workspace::new(Box::new(p));
+        let l = ws.logic(&SourceRef::program("ZREPORT"), 1);
+        let write = procedure(&l, "write");
+        assert_eq!(effect(write, "ZLOG").via[0].name, "save");
+        assert_eq!(effect(write, "gv").scope, m::DataScope::Global);
+        let ty = |p: &m::Procedure, at: usize| {
+            let w = p.body[at].writes.iter().find(|w| w.name == "gv").unwrap();
+            w.data_type.as_ref().unwrap().kind.clone()
+        };
+        assert_eq!(ty(write, 1), "i");
+        // the form's own data first
+        let other = procedure(&l, "other");
+        assert_eq!(ty(other, 1), "string");
+        assert!(other.effects.is_empty());
+        let start = procedure(&l, "START-OF-SELECTION");
+        assert_eq!(effect(start, "ZLOG").via[0].name, "write");
     }
 
     #[test]

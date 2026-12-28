@@ -81,7 +81,8 @@ export interface SourceOptions {
    * of `columns` or an object by column, or null or undefined when it
    * cannot answer, which a note says. The tables: BADI_MAIN, BADI_IMPL,
    * SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR, SEOMETAREL, TFDIR,
-   * ENHINCINX, DDLDEPENDENCY (the data definition of a CDS entity or SQL
+   * ENHINCINX, T777D (the tables of HR infotypes, all rows without a
+   * condition), DDLDEPENDENCY (the data definition of a CDS entity or SQL
    * view) and DD26S (the tables of dictionary views), these two for up to
    * 50 names in one query; `sql` suits ADT's data preview. Errors are
    * reported as for `fetch`. Without it, these lookups come only from `src` and `adt`. Only

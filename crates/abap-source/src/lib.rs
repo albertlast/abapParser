@@ -474,6 +474,19 @@ pub trait SourceProvider: Send + Sync {
         Ok(None)
     }
 
+    /// The interface of a classic BAdI by its name, the exit name of
+    /// `CL_EXITHANDLER`, upper case, when the provider knows it: most are
+    /// `IF_EX_<name>`, not all.
+    fn exit_interface(&self, _exit: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// The database tables of HR infotypes by infotype number (T777D);
+    /// `None` when the provider cannot tell.
+    fn infotype_tables(&self) -> Result<Option<std::collections::HashMap<String, InfotypeTables>>> {
+        Ok(None)
+    }
+
     /// The data definition (DDLS) that defines a CDS entity, upper case,
     /// when the provider knows it: DDIC-based views and table functions may
     /// have another name than their data definition, like the entity
@@ -513,6 +526,18 @@ pub trait SourceProvider: Send + Sync {
 
     /// Short description for messages, e.g. the folder or URL.
     fn describe(&self) -> String;
+}
+
+/// The database tables of an HR infotype, upper case.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InfotypeTables {
+    /// of employees, or of the objects of personnel planning: `PA0001`,
+    /// `HRP1000` or a table of another name
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub table: Option<String>,
+    /// of applicants: `PB0002`
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub applicants: Option<String>,
 }
 
 /// Asks providers in order; the first one that has the object wins.
@@ -619,6 +644,24 @@ impl SourceProvider for ChainProvider {
 
     fn classic_badi(&self, interface: &str) -> Result<Option<Badi>> {
         merged(self.providers.iter().map(|p| p.classic_badi(interface)))
+    }
+
+    fn exit_interface(&self, exit: &str) -> Result<Option<String>> {
+        for p in &self.providers {
+            if let Some(i) = p.exit_interface(exit)? {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
+    fn infotype_tables(&self) -> Result<Option<std::collections::HashMap<String, InfotypeTables>>> {
+        for p in &self.providers {
+            if let Some(t) = p.infotype_tables()? {
+                return Ok(Some(t));
+            }
+        }
+        Ok(None)
     }
 
     fn data_definition(&self, entity: &str) -> Result<Option<String>> {
@@ -834,6 +877,14 @@ impl SourceProvider for MemoryProvider {
                         .is_some_and(|i| i.eq_ignore_ascii_case(interface))
             })
             .cloned())
+    }
+
+    fn exit_interface(&self, exit: &str) -> Result<Option<String>> {
+        Ok(self
+            .badis
+            .iter()
+            .find(|b| b.classic && b.name.eq_ignore_ascii_case(exit))
+            .and_then(|b| b.interface.clone()))
     }
 
     fn describe(&self) -> String {

@@ -152,6 +152,11 @@ pub(crate) fn literal_constants(symbols: &m::FileSymbols) -> HashMap<String, Str
 fn resolve_dynamic(a: &mut m::DbAccess, constants: &HashMap<String, String>) {
     let mut joined = Vec::new();
     for t in a.tables.iter_mut().filter(|t| t.dynamic) {
+        // FROM ('ZTAB')
+        if let Some(value) = literal(&t.name) {
+            joined.extend(resolve_table(t, value));
+            continue;
+        }
         // me->c_tab, zcl_x=>c_tab
         let name = t.name.rsplit(['>', '~']).next().unwrap_or(&t.name);
         match constants.get(&name.to_ascii_lowercase()).cloned() {
@@ -183,6 +188,17 @@ fn resolve_dynamic(a: &mut m::DbAccess, constants: &HashMap<String, String>) {
             c.table = Some(only.clone());
         }
     }
+}
+
+/// The content of a text literal, `'ZTAB'` or a literal with backquotes;
+/// `None` when it is empty or no literal.
+fn literal(text: &str) -> Option<String> {
+    let text = text.trim();
+    let inner = ['\'', '`']
+        .into_iter()
+        .find_map(|q| text.strip_prefix(q)?.strip_suffix(q))?;
+    let inner = inner.trim();
+    (!inner.is_empty() && !inner.contains(['\'', '`'])).then(|| inner.to_string())
 }
 
 /// Fills `resolved` of the dynamic table `t` with `value`, a table name or a
@@ -373,6 +389,18 @@ ENDCLASS.";
             acc[0].conditions[0].columns[0].table.as_deref(),
             Some("ZLOG")
         );
+    }
+
+    #[test]
+    fn literal_table_names() {
+        let acc = db_access("SELECT * FROM ('T000') INTO TABLE lt WHERE mandt = '1'.\nDELETE FROM (`zlog`).\nSELECT * FROM (lv) INTO TABLE lt.");
+        assert_eq!(acc[0].tables[0].resolved.as_deref(), Some("T000"));
+        assert_eq!(
+            acc[0].conditions[0].columns[0].table.as_deref(),
+            Some("T000")
+        );
+        assert_eq!(acc[1].tables[0].resolved.as_deref(), Some("zlog"));
+        assert_eq!(acc[2].tables[0].resolved, None);
     }
 
     #[test]

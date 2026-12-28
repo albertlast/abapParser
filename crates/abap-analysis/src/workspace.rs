@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use abap_model as m;
-use abap_source::{Badi, ClassPart, ObjectKind, SourceError, SourceProvider, SourceRef};
+use abap_source::{
+    Badi, ClassPart, InfotypeTables, ObjectKind, SourceError, SourceProvider, SourceRef,
+};
 use abap_syntax::{File, StatementKind as K};
 use serde::Deserialize;
 
@@ -168,6 +170,8 @@ pub struct Workspace {
     /// the entities the associations of CDS entities lead to
     associations: Mutex<Associations>,
     data_elements: Mutex<HashMap<String, Option<String>>>,
+    /// the database tables of HR infotypes, asked once
+    infotype_tables: OnceLock<HashMap<String, InfotypeTables>>,
     table_types: Mutex<HashMap<String, Option<m::DataType>>>,
     /// function group -> the work areas of TABLES in its TOP include
     group_work_areas: Mutex<HashMap<String, Vec<String>>>,
@@ -598,6 +602,7 @@ impl Workspace {
             structures: Mutex::new(HashMap::new()),
             cds: Mutex::new(HashMap::new()),
             data_definitions: Mutex::new(HashMap::new()),
+            infotype_tables: OnceLock::new(),
             associations: Mutex::new(HashMap::new()),
             data_elements: Mutex::new(HashMap::new()),
             table_types: Mutex::new(HashMap::new()),
@@ -1846,6 +1851,30 @@ impl Workspace {
         })
     }
 
+    /// A classic BAdI by its name, the exit name of `CL_EXITHANDLER`.
+    pub fn exit_badi(&self, exit: &str) -> Option<Badi> {
+        let key = exit.to_ascii_uppercase();
+        let interface = self.provider.exit_interface(&key).unwrap_or_else(|e| {
+            self.record(format!("classic_badi:{key}"), &e);
+            None
+        })?;
+        self.classic_badi(&interface)
+    }
+
+    /// The database tables of an HR infotype, when the system tells them.
+    pub(crate) fn infotype_tables(&self, number: &str) -> Option<InfotypeTables> {
+        self.infotype_tables
+            .get_or_init(|| match self.provider.infotype_tables() {
+                Ok(tables) => tables.unwrap_or_default(),
+                Err(e) => {
+                    self.record("infotype tables".to_string(), &e);
+                    HashMap::new()
+                }
+            })
+            .get(number)
+            .cloned()
+    }
+
     /// Global classes implementing an interface, as far as the provider can
     /// list them, upper case. For the interface of a classic BAdI the
     /// classes of its active implementations, else its default class.
@@ -1967,12 +1996,25 @@ impl Workspace {
                 _ => None,
             });
         let mut out = Vec::new();
+        let mut globals = HashMap::new();
+        for u in &object.units {
+            let found = CallExtractor {
+                file: &u.file,
+                symbols: &object.symbols,
+                resolver: &local,
+                program: None,
+                globals: &globals,
+            }
+            .inline_globals();
+            globals.extend(found);
+        }
         for u in &object.units {
             let calls = CallExtractor {
                 file: &u.file,
                 symbols: &object.symbols,
                 resolver: &local,
                 program: program.clone(),
+                globals: &globals,
             }
             .calls();
             for mut c in calls {
@@ -2025,6 +2067,8 @@ impl Workspace {
     /// `CALL BADI` names the BAdI where a class goes: its interface has the
     /// method, its implementations run. A method of the interface of a
     /// classic BAdI runs the classes of its implementations too.
+    /// `cl_exithandler=>get_instance( exit_name = 'X' )` names the BAdI
+    /// whose instance it gives.
     fn badi_call(&self, c: &mut m::Call) {
         if c.kind != m::CallKind::Method {
             return;
@@ -2032,7 +2076,19 @@ impl Workspace {
         let Some(name) = c.class.clone() else {
             return;
         };
-        if c.options.iter().any(|o| o == "BADI") {
+        if name.eq_ignore_ascii_case("cl_exithandler")
+            && c.name.eq_ignore_ascii_case("get_instance")
+        {
+            let exit = c
+                .arguments
+                .iter()
+                .find(|a| a.parameter.as_deref() == Some("exit_name"))
+                .and_then(|a| a.constant.clone());
+            if let Some(b) = exit.and_then(|e| self.exit_badi(e.trim())) {
+                c.badi = Some(b.name.to_ascii_uppercase());
+                c.implementations = badi_classes(&b);
+            }
+        } else if c.options.iter().any(|o| o == "BADI") {
             if let Some(b) = self.badi(&name) {
                 if let Some(interface) = b.interface.clone() {
                     c.badi = Some(name.to_ascii_uppercase());
@@ -2185,6 +2241,8 @@ impl Workspace {
                     .unwrap_or_default();
                 // a BAdI runs the classes of its active implementations
                 let badi = match (&c.badi, c.class.as_deref()) {
+                    // get_instance only creates it
+                    (Some(_), _) if c.is_static => None,
                     (Some(name), _) => self.badi(name),
                     (None, Some(cls))
                         if out.first().is_some_and(|r| r.kind == ObjectKind::Intf) =>
@@ -4386,6 +4444,131 @@ MODULE user_command_0100 INPUT.\n  LEAVE TO SCREEN 0.\n  CALL SCREEN 300 STARTIN
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Records what is asked for; has the infotype tables of a system.
+    struct Asked(MemoryProvider, Arc<Mutex<Vec<String>>>);
+
+    impl SourceProvider for Asked {
+        fn fetch(&self, r: &SourceRef) -> abap_source::Result<Option<abap_source::Source>> {
+            self.1.lock().unwrap().push(r.to_string());
+            self.0.fetch(r)
+        }
+        fn infotype_tables(&self) -> abap_source::Result<Option<HashMap<String, InfotypeTables>>> {
+            self.1.lock().unwrap().push("T777D".into());
+            let row = |n: &str, table: &str, applicants: &str| {
+                let some = |t: &str| (!t.is_empty()).then(|| t.to_string());
+                let tables = InfotypeTables {
+                    table: some(table),
+                    applicants: some(applicants),
+                };
+                (n.to_string(), tables)
+            };
+            Ok(Some(HashMap::from([
+                row("0002", "PA0002", "PB0002"),
+                row("9061", "HRP9061", ""),
+                row("9611", "ZCUSTOM", ""),
+                row("1960", "/ABC/HRP1960", ""),
+                row("4000", "", "PB4000"),
+            ])))
+        }
+        fn describe(&self) -> String {
+            "asked".into()
+        }
+    }
+
+    fn asked(program: &str) -> (Workspace, Arc<Mutex<Vec<String>>>) {
+        let mut p = MemoryProvider::new();
+        p.insert(SourceRef::program("ZREP"), program);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        (Workspace::new(Box::new(Asked(p, asked.clone()))), asked)
+    }
+
+    /// The text of a call up to an arrow in its arguments is no class.
+    #[test]
+    fn arrows_in_arguments_name_no_class() {
+        let (ws, asked) = asked(
+            "REPORT zrep.\nDATA go TYPE REF TO zcl_buf.\nFORM f.\n  go->add( EXPORTING iv_a = ms-b iv_life = zif_buf=>gc_x ).\n  DATA(x) = go->get( iv_life = zif_buf=>gc_x )->b.\nENDFORM.",
+        );
+        ws.logic(&SourceRef::program("ZREP"), 1);
+        let asked = asked.lock().unwrap();
+        assert!(asked.iter().any(|a| a == "CLAS:ZCL_BUF"), "{asked:?}");
+        assert!(asked.iter().all(|a| !a.contains('(')), "{asked:?}");
+    }
+
+    #[test]
+    fn infotype_tables_of_the_system() {
+        let (ws, asked) = asked(
+            "REPORT zrep.\nTABLES: pernr, objec.\nINFOTYPES: 0001, 9061, 9611, 1960, 4000.\nGET pernr.\n  CALL FUNCTION 'HR_READ_INFOTYPE' EXPORTING tclas = 'B' infty = '0002'.\n  CALL FUNCTION 'HR_READ_INFOTYPE' EXPORTING infty = '9611'.\nGET objec.\n  WRITE 'x'.",
+        );
+        let l = ws.logic(&SourceRef::program("ZREP"), 0);
+        let tables = |name: &str| {
+            let p = l.procedures.iter().find(|p| p.block.name == name).unwrap();
+            let mut out: Vec<Vec<String>> = Vec::new();
+            for s in &p.body {
+                if !s.tables.is_empty() {
+                    out.push(s.tables.iter().map(|t| t.name.clone()).collect());
+                }
+            }
+            out
+        };
+        assert_eq!(
+            tables("GET pernr"),
+            [vec!["PA0001", "ZCUSTOM"], vec!["PB0002"], vec!["ZCUSTOM"]]
+        );
+        // a table of a name of its own is what reads it
+        assert_eq!(
+            tables("GET objec"),
+            [vec!["HRP9061", "ZCUSTOM", "/ABC/HRP1960"]]
+        );
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.iter().filter(|a| *a == "T777D").count(), 1);
+    }
+
+    #[test]
+    fn programs_without_infotypes_ask_for_no_tables() {
+        let (ws, asked) = asked("REPORT zrep.\nSELECT * FROM t000 INTO TABLE lt.");
+        ws.logic(&SourceRef::program("ZREP"), 0);
+        assert!(asked.lock().unwrap().iter().all(|a| a != "T777D"));
+    }
+
+    /// The name of a classic BAdI need not be that of its interface.
+    #[test]
+    fn classic_badis_by_exit_name() {
+        let mut p = MemoryProvider::new();
+        p.insert_badi(Badi {
+            name: "ZSTRUAUTH".into(),
+            interface: Some("ZIF_EX_AUTHORITY".into()),
+            implementations: vec!["ZCL_IM_AUTH".into()],
+            fallback: None,
+            classic: true,
+        });
+        p.insert(
+            SourceRef::program("ZREP"),
+            "REPORT zrep.\nCONSTANTS c_exit TYPE c LENGTH 20 VALUE 'ZSTRUAUTH'.\nDATA lo TYPE REF TO object.\nSTART-OF-SELECTION.\n  CALL METHOD cl_exithandler=>get_instance EXPORTING exit_name = 'ZSTRUAUTH' CHANGING instance = lo.\n  cl_exithandler=>get_instance( EXPORTING exit_name = c_exit CHANGING instance = lo ).\n  cl_exithandler=>get_instance( EXPORTING exit_name = lv CHANGING instance = lo ).",
+        );
+        let ws = Workspace::new(Box::new(p));
+        assert_eq!(
+            ws.exit_badi("zstruauth").unwrap().interface.as_deref(),
+            Some("ZIF_EX_AUTHORITY")
+        );
+        assert_eq!(ws.exit_badi("ZIF_EX_AUTHORITY"), None);
+        let g = ws.call_graph(&[SourceRef::program("ZREP")], 1);
+        let found: Vec<(Option<&str>, usize)> = g
+            .calls
+            .iter()
+            .filter(|c| c.name.eq_ignore_ascii_case("get_instance"))
+            .map(|c| (c.badi.as_deref(), c.implementations.len()))
+            .collect();
+        assert_eq!(
+            found,
+            [(Some("ZSTRUAUTH"), 1), (Some("ZSTRUAUTH"), 1), (None, 0)]
+        );
+        let text = crate::text::call_graph(&g);
+        assert!(
+            text.contains("[BADI ZSTRUAUTH, runs ZCL_IM_AUTH]"),
+            "{text}"
+        );
     }
 
     /// The provider of an SAP system: CDS entities and SQL views by their

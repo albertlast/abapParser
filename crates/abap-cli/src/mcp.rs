@@ -297,7 +297,11 @@ impl Server {
             "find_badi_implementations" => {
                 let name = string(args, "badi")?;
                 let ws = self.workspace()?;
-                Ok(match ws.badi(&name).or_else(|| ws.classic_badi(&name)) {
+                let badi = ws
+                    .badi(&name)
+                    .or_else(|| ws.classic_badi(&name))
+                    .or_else(|| ws.exit_badi(&name));
+                Ok(match badi {
                     Some(b) => compact(&b),
                     None => format!("no BAdI {} known", name.to_ascii_uppercase()),
                 })
@@ -705,7 +709,7 @@ fn tools() -> Value {
         {
             "name": "find_badi_implementations",
             "title": "Implementations of a BAdI",
-            "description": "A BAdI by its name (GET BADI / CALL BADI) or a classic BAdI by its interface (IF_EX_...): its interface, the classes of its active implementations and its fallback class. get_logic follows calls into these classes only.",
+            "description": "A BAdI by its name (GET BADI / CALL BADI) or a classic BAdI by its interface (IF_EX_...) or its name (exit_name of cl_exithandler=>get_instance): its interface, the classes of its active implementations and its fallback class. get_logic follows calls into these classes only.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"badi": {"type": "string", "description": "e.g. BADI_SD_SALES or IF_EX_BADI_SD_SALES"}},

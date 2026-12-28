@@ -143,6 +143,8 @@ impl Tables {
             ("DD40L", table_types),
             ("DDLDEPENDENCY", definitions),
             ("DD26S", views),
+            // the folders have no customizing: the number ranges decide
+            ("T777D", Table::new(&["INFTY", "DBTAB", "APTAB"])),
         ] {
             tables.insert(name, table);
         }

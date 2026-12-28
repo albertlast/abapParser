@@ -732,6 +732,14 @@ impl SourceProvider for FsProvider {
         Ok(self.badis().classic(interface))
     }
 
+    fn exit_interface(&self, exit: &str) -> Result<Option<String>> {
+        Ok(self
+            .badis()
+            .all()
+            .find(|b| b.classic && b.name.eq_ignore_ascii_case(exit))
+            .and_then(|b| b.interface.clone()))
+    }
+
     fn describe(&self) -> String {
         self.roots
             .iter()

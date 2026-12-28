@@ -172,6 +172,61 @@ fn union_and_cte() {
     assert_eq!(tables(&a).len(), 2);
     assert!(a.target.is_some());
 
+    // each query with its own fields, conditions and tables
+    let a = db("SELECT a~carrid, COUNT( * ) AS n FROM scarr AS a WHERE a~carrid = 'LH' GROUP BY a~carrid \
+                UNION ALL SELECT carrid, connid FROM spfli WHERE cityfrom = 'ROM' AND EXISTS ( SELECT * FROM sbook ) \
+                EXCEPT ( SELECT carrid, seatsmax FROM sflight UNION DISTINCT SELECT carrid, 1 FROM saplane ) \
+                ORDER BY carrid INTO TABLE @DATA(lt) UP TO 5 ROWS.");
+    let fields = |f: &[m::DbField]| -> Vec<String> {
+        f.iter().flat_map(|f| f.columns.iter().map(col)).collect()
+    };
+    assert_eq!(fields(&a.fields), ["scarr.carrid"]);
+    assert_eq!(a.group_by.len(), 1);
+    let branches: Vec<_> = a
+        .branches
+        .iter()
+        .map(|b| {
+            (
+                b.operator.as_str(),
+                b.depth,
+                b.tables.join(" "),
+                fields(&b.fields).join(" "),
+                b.where_text.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        branches,
+        [
+            (
+                "union all",
+                0,
+                "spfli sbook".to_string(),
+                "spfli.carrid spfli.connid".to_string(),
+                Some("cityfrom = 'ROM' AND EXISTS ( SELECT * FROM sbook )")
+            ),
+            (
+                "except",
+                1,
+                "sflight".to_string(),
+                "sflight.carrid sflight.seatsmax".to_string(),
+                None
+            ),
+            (
+                "union distinct",
+                1,
+                "saplane".to_string(),
+                "saplane.carrid".to_string(),
+                None
+            ),
+        ]
+    );
+    assert_eq!(tables(&a).len(), 5);
+    // the order of the whole result
+    let a = db("SELECT carrid FROM scarr UNION SELECT carrid FROM spfli ORDER BY carrid INTO TABLE @DATA(lt) UP TO 5 ROWS.");
+    assert_eq!(a.order_by, ["carrid"]);
+    assert_eq!(a.up_to.as_deref(), Some("5"));
+
     let w = db(
         "WITH +conn AS ( SELECT carrid, connid FROM spfli WHERE cityfrom = 'FRANKFURT' ) \
                 SELECT c~carrid FROM +conn AS c INTO TABLE @DATA(lt).",
