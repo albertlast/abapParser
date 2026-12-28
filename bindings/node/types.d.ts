@@ -309,6 +309,8 @@ export interface DataType {
 
 /** One database access statement. */
 export interface DbAccess {
+  /** path expressions of columns, like `\_text-name`: the entities the associations lead to are read too. Those of data sources are in their `path` */
+  association_paths?: DbAssociationPath[];
   block?: BlockRef;
   bypassing_buffer: boolean;
   client_specified: boolean;
@@ -361,6 +363,14 @@ export interface DbAccess {
 export interface DbAssignment {
   column: DbColumn;
   value: string;
+}
+
+/** The associations of a path expression, `\_a\_b` of `c~\_a\_b-field`. */
+export interface DbAssociationPath {
+  /** without filters and parameters */
+  path: string;
+  /** the CDS entity it starts from, as in the tables; missing where it is not clear which one */
+  table?: string;
 }
 
 /** A data cluster in a database table, `EXPORT ... TO DATABASE dbtab(ar) ID id`. */
@@ -543,6 +553,8 @@ export interface FileLogic {
   schema_version: number;
   /** called objects not loaded: not matching the follow patterns, beyond the maximum number of objects, or after cancelling */
   skipped?: Skipped[];
+  /** the views among the tables of the steps, with the database tables behind them; for objects loaded through a workspace */
+  views?: ViewTables[];
 }
 
 /** Symbols defined in one ABAP source file. */
@@ -876,5 +888,17 @@ export interface UnfollowedCall {
 
 /** Why the target of a call was not found. */
 export type Unresolved = "dynamic" | "unknown_type" | "missing" | "lookup_failed" | "hierarchy_incomplete" | "not_followed" | "limit" | "cancelled" | "not_loaded" | "depth" | "too_many";
+
+/** A view the statements access, and the database tables it reads, through other views too. */
+export interface ViewTables {
+  /** the CDS entity, when the statements name its SQL view: `I_COUNTRY` for `IFICOUNTRY`; upper case */
+  entity?: string;
+  /** as in the tables of the steps, upper case */
+  name: string;
+  /** upper case. Of a CDS view those of its data sources and of the associations its elements and conditions use; the table T000 the system may add for the client is not named */
+  tables: string[];
+  /** CDS entities on the way whose tables are not known: table functions (their method is among the calls), custom entities, and views not loaded */
+  unknown?: string[];
+}
 
 export type Visibility = "public" | "protected" | "private";

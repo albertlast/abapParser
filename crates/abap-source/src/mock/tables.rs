@@ -119,6 +119,17 @@ impl Tables {
             table_types.rows.push(values);
         }
 
+        let mut definitions = Table::new(&["OBJECTNAME", "DDLNAME", "OBJECTTYPE", "STATE"]);
+        for (name, ddls) in &r.data_definitions {
+            definitions.rows.push(row(&[name, ddls, "STOB", "A"]));
+        }
+        let mut views = Table::new(&["VIEWNAME", "TABNAME", "AS4LOCAL"]);
+        for (view, bases) in &r.views {
+            for base in bases {
+                views.rows.push(row(&[view, base, "A"]));
+            }
+        }
+
         let mut tables = HashMap::new();
         for (name, table) in [
             ("SEOMETAREL", relations),
@@ -130,6 +141,8 @@ impl Tables {
             ("SXC_ATTR", exit_impls),
             ("ENHINCINX", hooks),
             ("DD40L", table_types),
+            ("DDLDEPENDENCY", definitions),
+            ("DD26S", views),
         ] {
             tables.insert(name, table);
         }

@@ -148,8 +148,9 @@ class SourceOptions(TypedDict, total=False):
     the rows, each a list of values in the order of ``columns`` or a dict by
     column, or None when it cannot answer, which a note says. The tables:
     BADI_MAIN, BADI_IMPL, SXS_INTER, SXS_ATTR, SXC_CLASS, SXC_ATTR,
-    SEOMETAREL, TFDIR, ENHINCINX and DDLDEPENDENCY (up to 50 entities in one
-    query); ``sql`` suits ADT's data preview. Without it these lookups come
+    SEOMETAREL, TFDIR, ENHINCINX, DDLDEPENDENCY (the data definition of a
+    CDS entity or SQL view) and DD26S (the tables of dictionary views), these
+    two for up to 50 names in one query; ``sql`` suits ADT's data preview. Without it these lookups come
     only from ``src`` and ``adt``. ``cache`` holds what ``adt`` fetched,
     which objects it does not have, and the ADT discovery and system
     components, so a second run asks the system nothing it has answered

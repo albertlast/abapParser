@@ -345,3 +345,41 @@ fn second_work_area_names_the_table() {
         assert_eq!(tables(&db(src)), [("tpara", m::DbTableRole::Main)], "{src}");
     }
 }
+
+#[test]
+fn association_paths() {
+    let paths = |src: &str| -> Vec<(Option<String>, String)> {
+        db(src)
+            .association_paths
+            .into_iter()
+            .map(|p| (p.table, p.path))
+            .collect()
+    };
+    let of = |table: &str, path: &str| (Some(table.to_string()), path.to_string());
+    let src = "SELECT country, \\_text-name AS n, \\_text[ (1) INNER WHERE l = 'E' ]-x, c~\\_a( p = 1 )\\_b-f
+FROM i_country AS c WHERE \\_reg-r = @( ms\\_x[ 1 ]-y ) ORDER BY \\_o-z INTO TABLE @DATA(t).";
+    assert_eq!(
+        paths(src),
+        [
+            of("i_country", "\\_text"),
+            of("i_country", "\\_a\\_b"),
+            of("i_country", "\\_reg"),
+            of("i_country", "\\_o")
+        ]
+    );
+    // the words of a filter are no columns
+    assert!(db(src).fields[2].columns.is_empty() && db(src).fields[3].columns.is_empty());
+    // of the query they are in
+    assert_eq!(
+        paths(
+            "SELECT a~x FROM za AS a INNER JOIN zb AS b ON b~k = a~\\_j-k WHERE EXISTS ( SELECT \\_s-q FROM zc )
+UNION SELECT \\_u-x FROM zd INTO TABLE @DATA(t)."
+        ),
+        [of("za", "\\_j"), of("zc", "\\_s"), of("zd", "\\_u")]
+    );
+    // those of data sources are there
+    let a = db("SELECT FROM i_c( p = 1 )\\_t\\_l[ x = 1 ] AS c FIELDS a INTO TABLE @DATA(t).");
+    assert_eq!(a.tables[0].name, "i_c");
+    assert_eq!(a.tables[0].path.as_deref(), Some("\\_t\\_l"));
+    assert!(a.association_paths.is_empty());
+}

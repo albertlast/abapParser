@@ -378,6 +378,8 @@ class _DbAccessRequired(TypedDict):
 
 class DbAccess(_DbAccessRequired, total=False):
     """One database access statement."""
+    association_paths: List[DbAssociationPath]
+    """path expressions of columns, like `\_text-name`: the entities the associations lead to are read too. Those of data sources are in their `path`"""
     block: BlockRef
     cluster: DbCluster
     """a data cluster: `EXPORT ... TO DATABASE` (`modify`), `IMPORT ... FROM DATABASE` and `IMPORT DIRECTORY` (`select`), `DELETE FROM DATABASE` (`delete`); the exported data objects are in `source`, the imported ones in `target`"""
@@ -403,6 +405,17 @@ class DbAssignment(TypedDict):
     """`column = value` in UPDATE ... SET."""
     column: DbColumn
     value: str
+
+
+class _DbAssociationPathRequired(TypedDict):
+    path: str
+    """without filters and parameters"""
+
+
+class DbAssociationPath(_DbAssociationPathRequired, total=False):
+    """The associations of a path expression, `\_a\_b` of `c~\_a\_b-field`."""
+    table: str
+    """the CDS entity it starts from, as in the tables; missing where it is not clear which one"""
 
 
 class _DbClusterRequired(TypedDict):
@@ -600,6 +613,8 @@ class FileLogic(_FileLogicRequired, total=False):
     """the object, like `PROG:ZREPORT`; for objects loaded through a workspace"""
     skipped: List[Skipped]
     """called objects not loaded: not matching the follow patterns, beyond the maximum number of objects, or after cancelling"""
+    views: List[ViewTables]
+    """the views among the tables of the steps, with the database tables behind them; for objects loaded through a workspace"""
 
 
 class _FileSymbolsRequired(TypedDict):
@@ -950,3 +965,18 @@ _UnfollowedCallOptional = TypedDict("_UnfollowedCallOptional", {"class": "str", 
 
 class UnfollowedCall(_UnfollowedCallRequired, _UnfollowedCallOptional):
     """A target of calls the logic did not follow: what it reads and writes is not in the steps and effects of the caller."""
+
+
+class _ViewTablesRequired(TypedDict):
+    name: str
+    """as in the tables of the steps, upper case"""
+    tables: List[str]
+    """upper case. Of a CDS view those of its data sources and of the associations its elements and conditions use; the table T000 the system may add for the client is not named"""
+
+
+class ViewTables(_ViewTablesRequired, total=False):
+    """A view the statements access, and the database tables it reads, through other views too."""
+    entity: str
+    """the CDS entity, when the statements name its SQL view: `I_COUNTRY` for `IFICOUNTRY`; upper case"""
+    unknown: List[str]
+    """CDS entities on the way whose tables are not known: table functions (their method is among the calls), custom entities, and views not loaded"""

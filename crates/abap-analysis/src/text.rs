@@ -698,6 +698,25 @@ pub fn db_access(accesses: &[m::DbAccess]) -> String {
 /// procedures writing it.
 pub fn logic(logic: &m::FileLogic) -> String {
     let mut out = String::new();
+    // once for all procedures, which name the view
+    for v in &logic.views {
+        let _ = write!(out, "view {}", v.name);
+        if let Some(e) = &v.entity {
+            let _ = write!(out, " (CDS {e})");
+        }
+        if !v.tables.is_empty() {
+            let _ = write!(out, " reads {}", v.tables.join(", "));
+        }
+        if !v.unknown.is_empty() {
+            // the view itself, or some it reads
+            let and = if v.tables.is_empty() { ":" } else { ";" };
+            let _ = write!(out, "{and} tables not known");
+            if v.unknown != [v.name.as_str()] {
+                let _ = write!(out, " of {}", v.unknown.join(", "));
+            }
+        }
+        out.push('\n');
+    }
     for p in &logic.procedures {
         procedure(&mut out, p);
     }

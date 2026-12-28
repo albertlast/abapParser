@@ -239,8 +239,12 @@ pub(crate) fn implementing_classes(select: Select, interface: &str) -> Result<Op
     Ok(Some(classes.into_iter().collect()))
 }
 
+/// The object types of DDLDEPENDENCY a name in a FROM clause can have: the
+/// CDS entity and, of a DDIC-based view, its SQL view.
+const ENTITY_TYPES: [&str; 2] = ["STOB", "VIEW"];
+
 /// The data definition of a CDS entity from the dependencies of the data
-/// definitions (DDLDEPENDENCY, object type STOB for the entity); `None` when
+/// definitions (DDLDEPENDENCY, see [`ENTITY_TYPES`]); `None` when
 /// the query cannot be answered or no active data definition defines it.
 pub(crate) fn data_definition(select: Select, entity: &str) -> Result<Option<String>> {
     let key = entity.to_ascii_uppercase();
@@ -249,7 +253,7 @@ pub(crate) fn data_definition(select: Select, entity: &str) -> Result<Option<Str
     }
     let query = Query::new("DDLDEPENDENCY", &["DDLNAME"])
         .filter("OBJECTNAME", [key])
-        .filter("OBJECTTYPE", ["STOB"])
+        .filter("OBJECTTYPE", ENTITY_TYPES)
         .filter("STATE", ["A"]);
     Ok(select("data definitions", &query)?.and_then(|rows| first_column(rows).into_iter().next()))
 }
@@ -304,7 +308,7 @@ pub(crate) fn data_definitions(
     for chunk in keys.chunks(50) {
         let query = Query::new("DDLDEPENDENCY", &["OBJECTNAME", "DDLNAME"])
             .filter("OBJECTNAME", chunk.iter().cloned())
-            .filter("OBJECTTYPE", ["STOB"])
+            .filter("OBJECTTYPE", ENTITY_TYPES)
             .filter("STATE", ["A"]);
         let Some(rows) = select("data definitions", &query)? else {
             return Ok(None);
@@ -312,6 +316,45 @@ pub(crate) fn data_definitions(
         for row in rows {
             if let (Some(entity), Some(ddls)) = (non_empty(row.first()), non_empty(row.get(1))) {
                 out.insert(entity, ddls);
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The tables of the views of the ABAP Dictionary among the names (DD26S),
+/// one query per 50 names; `None` when the query cannot be answered.
+pub(crate) fn view_tables(
+    select: Select,
+    names: &[String],
+) -> Result<Option<std::collections::HashMap<String, Vec<String>>>> {
+    let mut keys: Vec<String> = names
+        .iter()
+        .map(|e| e.to_ascii_uppercase())
+        .filter(|e| is_name(e))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    let mut out: std::collections::HashMap<String, Vec<String>> = Default::default();
+    for chunk in keys.chunks(50) {
+        let query = Query::new("DD26S", &["VIEWNAME", "TABNAME"])
+            .filter("VIEWNAME", chunk.iter().cloned())
+            .filter("AS4LOCAL", ["A"]);
+        let Some(rows) = select("dictionary views", &query)? else {
+            return Ok(None);
+        };
+        for row in rows {
+            let (Some(view), Some(table)) = (non_empty(row.first()), non_empty(row.get(1))) else {
+                continue;
+            };
+            // DDDDLCHARTYPES and the like only give the SQL view of a CDS
+            // view its types
+            if table.starts_with("DDDDL") && table.ends_with("TYPES") {
+                continue;
+            }
+            let tables = out.entry(view).or_default();
+            if !tables.contains(&table) {
+                tables.push(table);
             }
         }
     }
