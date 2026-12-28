@@ -829,6 +829,8 @@ class _ProcedureRequired(TypedDict):
 
 class Procedure(_ProcedureRequired, total=False):
     """The logic of a method, form, function module, dialog module or event block, or of the statements of a program outside of them."""
+    constants: List[str]
+    """the inputs of the effects that are constants: they never change, and the text output leaves them out"""
     incomplete_through: List[BlockRef]
     """procedures it calls whose effects are not complete: they, or procedures they call, have calls not followed, or call back to a procedure being analyzed"""
     not_followed: List[UnfollowedCall]

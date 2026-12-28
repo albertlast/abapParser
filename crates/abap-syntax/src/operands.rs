@@ -56,6 +56,8 @@ enum Mode {
     /// one operand read, then [`Mode::Skip`]
     ReadOne,
     Write,
+    /// one operand written, then [`Mode::Skip`]
+    WriteOne,
     Change,
     /// `name = value` pairs whose values are read, written or changed
     NamedRead,
@@ -162,7 +164,7 @@ impl<'a> Scan<'a> {
             if self.p.pos == before {
                 self.p.bump();
             }
-            if mode == ReadOne {
+            if matches!(mode, ReadOne | WriteOne) {
                 mode = Skip;
             }
         }
@@ -180,7 +182,7 @@ impl<'a> Scan<'a> {
                 let e = self.p.source();
                 self.push(e, Access::Read);
             }
-            Write => {
+            Write | WriteOne => {
                 let e = self.p.target();
                 self.push(e, Access::Write);
             }
@@ -416,7 +418,17 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
         ),
         K::ReadTable => read_table(sc),
         K::Loop => loop_at(sc),
-        K::Sort => sc.run(Skip, &[("SORT", Change), ("STABLE", Skip), ("BY", Skip)]),
+        K::Sort => sc.run(
+            Skip,
+            &[
+                ("SORT", Change),
+                ("STABLE", Skip),
+                ("ASCENDING", Skip),
+                ("DESCENDING", Skip),
+                ("AS TEXT", Skip),
+                ("BY", Skip),
+            ],
+        ),
         K::Assign => assign(sc),
         K::GetReference => sc.run(Skip, &[("GET REFERENCE OF", Read), ("INTO", Write)]),
         K::CreateObject => sc.run(
@@ -690,7 +702,8 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
                 ("TABLES", NamedChange),
                 ("CHANGING", NamedChange),
                 ("EXCEPTIONS", Skip),
-                ("MESSAGE", Write),
+                // `failed = 1 MESSAGE msg others = 2`
+                ("MESSAGE", WriteOne),
                 ("PARAMETER-TABLE", Read),
                 ("EXCEPTION-TABLE", Read),
             ],
@@ -702,7 +715,8 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
                 ("TABLES", NamedChange),
                 ("CHANGING", NamedChange),
                 ("EXCEPTIONS", Skip),
-                ("MESSAGE", Write),
+                // `failed = 1 MESSAGE msg others = 2`
+                ("MESSAGE", WriteOne),
             ],
         ),
         K::Perform => sc.run(
@@ -795,7 +809,7 @@ pub fn operands(file: &File, s: &Statement) -> Operands {
             Skip,
             &[
                 ("OPEN DATASET", Read),
-                ("MESSAGE", Write),
+                ("MESSAGE", WriteOne),
                 ("FILTER", Read),
                 ("AT POSITION", Read),
                 ("CODE PAGE", Read),
@@ -1324,7 +1338,9 @@ fn write(sc: &mut Scan) {
     sc.run(
         Read,
         &[
-            ("TO", Write),
+            // a format like DD/MM/YYYY can follow the target
+            ("TO", WriteOne),
+            ("INDEX", Read),
             ("CURRENCY", Read),
             ("UNIT", Read),
             ("USING EDIT MASK", Read),
@@ -1350,6 +1366,8 @@ fn write(sc: &mut Scan) {
             ("UNDER", Read),
             ("QUICKINFO", Read),
             ("NO EDIT MASK", Skip),
+            ("USING NO EDIT MASK", Skip),
+            ("ENVIRONMENT TIME FORMAT", Skip),
         ],
     );
 }
@@ -1692,6 +1710,8 @@ mod tests {
             ["t:C"]
         );
         assert_eq!(refs("SORT t BY a DESCENDING."), ["t:C"]);
+        assert_eq!(refs("SORT t DESCENDING AS TEXT BY a b."), ["t:C"]);
+        assert_eq!(refs("SORT t STABLE ASCENDING."), ["t:C"]);
     }
 
     #[test]
@@ -1703,6 +1723,20 @@ mod tests {
         assert_eq!(
             refs("CALL FUNCTION 'X' EXPORTING a = b TABLES t = itab EXCEPTIONS OTHERS = 1."),
             ["b:R", "itab:C"]
+        );
+        assert_eq!(
+            refs(
+                "CALL FUNCTION 'X' DESTINATION d EXCEPTIONS system_failure = 1 MESSAGE m
+                 communication_failure = 2 MESSAGE DATA(n) OTHERS = 3."
+            ),
+            ["d:R", "m:W", "n:W"]
+        );
+        assert_eq!(
+            refs(
+                "RECEIVE RESULTS FROM FUNCTION 'X' IMPORTING a = b
+                 EXCEPTIONS system_failure = 1 MESSAGE m OTHERS = 2."
+            ),
+            ["b:W", "m:W"]
         );
         assert_eq!(refs("PERFORM f USING a CHANGING b."), ["a:R", "b:C"]);
         assert_eq!(refs("lo->m( a )."), ["lo:R", "a:R"]);
@@ -1720,6 +1754,17 @@ mod tests {
             ["r:R", "s:R", "n:W", "m:W"]
         );
         assert_eq!(refs("CONDENSE s NO-GAPS."), ["s:C"]);
+        assert_eq!(refs("WRITE a TO b USING NO EDIT MASK."), ["a:R", "b:W"]);
+        assert_eq!(
+            refs("WRITE a TO b USING EDIT MASK c."),
+            ["a:R", "b:W", "c:R"]
+        );
+        assert_eq!(refs("WRITE a TO b DD/MM/YYYY."), ["a:R", "b:W"]);
+        assert_eq!(refs("WRITE a TO t INDEX i."), ["a:R", "t:W", "i:R"]);
+        assert_eq!(
+            refs("WRITE a TO b ENVIRONMENT TIME FORMAT."),
+            ["a:R", "b:W"]
+        );
         assert_eq!(
             refs("MESSAGE e001(zz) WITH a b INTO DATA(m)."),
             ["a:R", "b:R", "m:W"]

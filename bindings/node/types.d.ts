@@ -740,6 +740,8 @@ export interface Position {
 export interface Procedure {
   block: BlockRef;
   body: Step[];
+  /** the inputs of the effects that are constants: they never change, and the text output leaves them out */
+  constants?: string[];
   /** what it writes, as far as its calls were followed: complete when `not_followed` and `incomplete_through` are empty */
   effects: Effect[];
   flow: FlowEdge[];

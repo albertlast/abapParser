@@ -764,12 +764,21 @@ fn procedure(out: &mut String, p: &m::Procedure) {
     }
     out.push('\n');
     if !p.parameters.is_empty() {
-        let params: Vec<String> = p
-            .parameters
-            .iter()
-            .map(|x| format!("{} {}", direction(x.direction), x.name))
-            .collect();
-        let _ = writeln!(out, "  parameters: {}", params.join(", "));
+        // the direction once for parameters in a row
+        let mut params = String::new();
+        let mut last = None;
+        for x in &p.parameters {
+            if last == Some(x.direction) {
+                let _ = write!(params, ", {}", x.name);
+                continue;
+            }
+            if last.is_some() {
+                params.push_str("; ");
+            }
+            let _ = write!(params, "{} {}", direction(x.direction), x.name);
+            last = Some(x.direction);
+        }
+        let _ = writeln!(out, "  parameters: {params}");
     }
     let mut reads: Vec<String> = Vec::new();
     for s in &steps {
@@ -797,6 +806,8 @@ fn procedure(out: &mut String, p: &m::Procedure) {
     // one statement often writes several effects: each is listed once,
     // the effects name their rows
     let mut writing: Vec<&m::Step> = Vec::new();
+    // effects that differ only in their names are one line
+    let mut lines: Vec<(String, Vec<&str>)> = Vec::new();
     for e in &p.effects {
         let mut at: Vec<String> = Vec::new();
         for id in &e.statements {
@@ -810,64 +821,122 @@ fn procedure(out: &mut String, p: &m::Procedure) {
                 }
             }
         }
-        let _ = write!(out, "  writes {} ({})", e.name, scope(e.scope));
+        let mut rest = format!(" ({})", scope(e.scope));
         if !at.is_empty() {
-            let _ = write!(out, " at {}", at.join(", "));
+            let _ = write!(rest, " at {}", at.join(", "));
         }
         if !e.via.is_empty() {
             let via: Vec<String> = e.via.iter().map(block).collect();
-            let _ = write!(out, " via {}", via.join(", "));
+            let _ = write!(rest, " via {}", via.join(", "));
         }
-        if !e.inputs.is_empty() {
-            let _ = write!(out, "; from {}", e.inputs.join(", "));
+        // what never changes says nothing about where the values come from;
+        // the statements and conditions show it
+        let inputs: Vec<&str> = e
+            .inputs
+            .iter()
+            .filter(|i| !p.constants.contains(i))
+            .map(String::as_str)
+            .collect();
+        if !inputs.is_empty() {
+            let _ = write!(rest, "; from {}", inputs.join(", "));
         }
         if !e.tables.is_empty() {
-            let _ = write!(out, "; from tables {}", e.tables.join(", "));
+            let _ = write!(rest, "; from tables {}", e.tables.join(", "));
         }
-        out.push('\n');
+        match lines.iter_mut().find(|(r, _)| *r == rest) {
+            Some((_, names)) => names.push(&e.name),
+            None => lines.push((rest, vec![&e.name])),
+        }
+    }
+    for (rest, names) in lines {
+        let _ = writeln!(out, "  writes {}{rest}", names.join(", "));
     }
     not_followed(out, p, &steps);
     writing.sort_by_key(|s| (s.span.start.row, s.span.start.col));
     let _ = writeln!(out, "  statements:");
-    for s in writing {
-        let _ = write!(
-            out,
-            "    {:>5} {}",
-            s.span.start.row,
-            shorten(&squeeze(&s.text), MAX_STATEMENT)
-        );
-        let guards: Vec<String> = s
-            .guards
-            .iter()
-            .map(|g| {
-                let mut text = if g.negated {
-                    format!("NOT ( {} )", squeeze(&g.text))
-                } else if s.guards.len() > 1 && has_word(&g.text, &["OR", "EQUIV"]) {
-                    format!("( {} )", squeeze(&g.text))
-                } else {
-                    squeeze(&g.text)
-                };
-                // the rows of the statements setting the sy-subrc checked
-                let mut set: Vec<String> = Vec::new();
-                for id in g.subrc.iter().chain(g.any.iter().flat_map(|g| &g.subrc)) {
-                    if let Some(s) = steps.iter().find(|s| s.id == *id) {
-                        let row = s.span.start.row.to_string();
-                        if !set.contains(&row) {
-                            set.push(row);
-                        }
+    statements(out, &writing, 0, 4, &steps);
+}
+
+/// The statements with the conditions they run under from the guard `from`
+/// on: a condition of several statements in a row is written once, as
+/// `when ...:` with the statements indented below, one of a single
+/// statement behind it.
+fn statements(out: &mut String, list: &[&m::Step], from: usize, indent: usize, steps: &[&m::Step]) {
+    let mut i = 0;
+    while i < list.len() {
+        let s = list[i];
+        // the statements after this one below the same condition
+        let run = match s.guards.get(from) {
+            Some(g) => list[i..]
+                .iter()
+                .take_while(|x| x.guards.get(from) == Some(g))
+                .count(),
+            None => 1,
+        };
+        if run == 1 {
+            let _ = write!(
+                out,
+                "{:indent$}{} {}",
+                "",
+                s.span.start.row,
+                shorten(&squeeze(&s.text), MAX_STATEMENT)
+            );
+            if s.guards.len() > from {
+                let _ = write!(out, "  when {}", conditions(&s.guards[from..], steps));
+            }
+            out.push('\n');
+        } else {
+            let below = &list[i..i + run];
+            // the conditions all of them share
+            let mut to = from + 1;
+            while s
+                .guards
+                .get(to)
+                .is_some_and(|g| below.iter().all(|x| x.guards.get(to) == Some(g)))
+            {
+                to += 1;
+            }
+            let _ = writeln!(
+                out,
+                "{:indent$}when {}:",
+                "",
+                conditions(&s.guards[from..to], steps)
+            );
+            statements(out, below, to, indent + 2, steps);
+        }
+        i += run;
+    }
+}
+
+/// Conditions that all hold, with the rows of the statements setting the
+/// `sy-subrc` they check.
+fn conditions(guards: &[m::Guard], steps: &[&m::Step]) -> String {
+    let text: Vec<String> = guards
+        .iter()
+        .map(|g| {
+            let mut text = if g.negated {
+                format!("NOT ( {} )", squeeze(&g.text))
+            } else if guards.len() > 1 && has_word(&g.text, &["OR", "EQUIV"]) {
+                format!("( {} )", squeeze(&g.text))
+            } else {
+                squeeze(&g.text)
+            };
+            let mut set: Vec<String> = Vec::new();
+            for id in g.subrc.iter().chain(g.any.iter().flat_map(|g| &g.subrc)) {
+                if let Some(s) = steps.iter().find(|s| s.id == *id) {
+                    let row = s.span.start.row.to_string();
+                    if !set.contains(&row) {
+                        set.push(row);
                     }
                 }
-                if !set.is_empty() {
-                    let _ = write!(text, " [sy-subrc of {}]", set.join(", "));
-                }
-                text
-            })
-            .collect();
-        if !guards.is_empty() {
-            let _ = write!(out, "  when {}", guards.join(" AND "));
-        }
-        out.push('\n');
-    }
+            }
+            if !set.is_empty() {
+                let _ = write!(text, " [sy-subrc of {}]", set.join(", "));
+            }
+            text
+        })
+        .collect();
+    text.join(" AND ")
 }
 
 /// The calls whose effects are not among those of the procedure, one line
@@ -1016,19 +1085,76 @@ ENDCLASS.
         assert!(
             text.ends_with(
                 "zcl_orders->save 21-27
-  parameters: importing iv_id, importing iv_status, exporting ev_count
+  parameters: importing iv_id, iv_status; exporting ev_count
   reads tables: ZORDERS
   writes ZORDERS (database table) at 24; from iv_id, iv_status
   writes ev_count (parameter) at 25; from iv_id, iv_status
   statements:
-       24 UPDATE zorders SET status = @iv_status WHERE id = @iv_id.  when iv_id > 0
-       25 ev_count = sy-dbcnt.  when iv_id > 0
+    when iv_id > 0:
+      24 UPDATE zorders SET status = @iv_status WHERE id = @iv_id.
+      25 ev_count = sy-dbcnt.
 "
             ),
             "{text}"
         );
         assert_eq!(shorten("abcdef", 4), "abcd ...");
         assert_eq!(shorten("abcd", 4), "abcd");
+    }
+
+    #[test]
+    fn logic_without_repetition() {
+        let text = logic(&crate::logic(
+            "CONSTANTS gc_on TYPE c VALUE 'X'.
+DATA: gv_a TYPE i, gv_b TYPE i, gv_c TYPE i.
+FORM f USING p q r.
+  gv_a = gc_on.
+  IF p = 1.
+    IF q = 1 OR r = 1.
+      CLEAR: gv_a, gv_b.
+    ENDIF.
+    IF q = 2.
+      gv_b = 1.
+    ENDIF.
+  ELSE.
+    gv_c = r.
+  ENDIF.
+  IF p = 1.
+    gv_c = 2.
+  ENDIF.
+ENDFORM.
+FORM g USING p.
+  IF p = 1.
+    IF p = 2 OR p = 3.
+      CLEAR: gv_a, gv_b.
+    ENDIF.
+  ENDIF.
+ENDFORM.",
+        ));
+        assert_eq!(
+            text,
+            "form f 3-18
+  parameters: using p, q, r
+  writes gv_a (global) at 4, 7; from p, q, r
+  writes gv_b (global) at 7, 10; from p, q, r
+  writes gv_c (global) at 13, 16; from p, r
+  statements:
+    4 gv_a = gc_on.
+    when p = 1:
+      when q = 1 OR r = 1:
+        7 CLEAR gv_a,
+        7 CLEAR gv_b.
+      10 gv_b = 1.  when q = 2
+    13 gv_c = r.  when NOT ( p = 1 )
+    16 gv_c = 2.  when p = 1
+form g 19-25
+  parameters: using p
+  writes gv_a, gv_b (global) at 22; from p
+  statements:
+    when p = 1 AND ( p = 2 OR p = 3 ):
+      22 CLEAR gv_a,
+      22 CLEAR gv_b.
+"
+        );
     }
 
     #[test]

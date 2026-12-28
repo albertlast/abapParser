@@ -208,6 +208,8 @@ enum Member<'n> {
         name: &'n str,
     },
     Attribute(&'n str),
+    /// an attribute that is a constant; its type does not matter
+    Constant(&'n str),
     /// a type, and components of it
     Type(&'n str, &'n [&'n str]),
 }
@@ -941,6 +943,39 @@ impl<'a> Types<'a> {
         self.member(class, Member::Attribute(&attribute.to_ascii_lowercase()), 0)
     }
 
+    /// Whether data named like an input of an effect, `c_x`, `zcl_x=>c_x`
+    /// or `lo->c_x`, is a constant, as far as its declaration is known.
+    pub(crate) fn is_constant(&self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        let member =
+            |class: &str, name: &str| self.member(class, Member::Constant(name), 0).is_some();
+        // the last -> or =>: an attribute of what is before it
+        if let Some(at) = name.rfind("->").max(name.rfind("=>")) {
+            let (before, attribute) = (&name[..at], &name[at + 2..]);
+            if name[at..].starts_with("=>") {
+                return member(before, attribute);
+            }
+            return self
+                .of_path(before)
+                .filter(|t| t.kind == "ref" && t.line.is_none())
+                .and_then(|t| t.name)
+                .is_some_and(|class| member(&class, attribute));
+        }
+        if self
+            .parameters
+            .iter()
+            .any(|p| p.name.trim_start_matches('!').eq_ignore_ascii_case(&name))
+        {
+            return false;
+        }
+        match self.find(&name, false) {
+            Some(d) => d.kind == m::DeclarationKind::Constant,
+            None => {
+                self.class.as_deref().is_some_and(|c| member(c, &name)) || constant(&name).is_some()
+            }
+        }
+    }
+
     /// The class of the method being analyzed, lower case.
     pub(crate) fn own_class(&self) -> Option<&str> {
         self.class.as_deref()
@@ -1023,7 +1058,7 @@ fn member_in(
     let named = match member {
         Member::Parameter { method, .. } => method,
         Member::EventParameter { event, .. } => event,
-        Member::Attribute(a) => a,
+        Member::Attribute(a) | Member::Constant(a) => a,
         Member::Type(t, _) => t,
     };
     let component = aliases
@@ -1042,6 +1077,7 @@ fn member_in(
                 name: p,
             },
             Member::Attribute(_) => Member::Attribute(name),
+            Member::Constant(_) => Member::Constant(name),
             Member::Type(_, comps) => Member::Type(name, comps),
         };
         return Some(scope.member(interface, inner, depth + 1));
@@ -1078,6 +1114,10 @@ fn member_in(
             .iter()
             .find(|d| d.kind != m::DeclarationKind::Type && eq(&d.name, a))
             .map(|d| scope.of_declaration(d)),
+        Member::Constant(a) => attributes
+            .iter()
+            .find(|d| d.kind != m::DeclarationKind::Type && eq(&d.name, a))
+            .map(|d| (d.kind == m::DeclarationKind::Constant).then(structure)),
         Member::Type(t, comps) => types.iter().find(|d| eq(&d.name, t)).map(|d| {
             let mut found = scope.declared(d, depth + 1)?;
             for comp in comps {

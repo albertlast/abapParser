@@ -118,6 +118,8 @@ fn parse(
     let mut current: Option<Actual> = None;
     let mut counts: Vec<(Section, usize)> = Vec::new();
     let mut depth = 0usize;
+    // in `failed = 1 MESSAGE msg`, up to the next exception
+    let mut message = false;
     let mut i = from;
     while i < to {
         let t = toks[i];
@@ -129,6 +131,7 @@ fn parse(
             if let (Some(s), false) = (section_of(&word), named) {
                 out.extend(current.take());
                 section = Some(s);
+                message = false;
                 i += 1;
                 continue;
             }
@@ -136,7 +139,12 @@ fn parse(
                 i += 1;
                 continue;
             };
+            if sec == Section::Exceptions && !named && word == "MESSAGE" {
+                out.extend(current.take());
+                message = true;
+            }
             if named {
+                message = false;
                 out.extend(current.take());
                 let first = at(toks[i + 2]);
                 current = Some(Actual {
@@ -150,7 +158,7 @@ fn parse(
                 continue;
             }
             let split = positional && t.ws_before && current.is_some();
-            if current.is_none() || split {
+            if !message && (current.is_none() || split) {
                 out.extend(current.take());
                 let index = match counts.iter_mut().find(|(s, _)| *s == sec) {
                     Some((_, n)) => {
@@ -359,6 +367,22 @@ mod tests {
             .iter()
             .map(|x| (x.formal.clone(), x.section, x.index, x.first))
             .collect()
+    }
+
+    #[test]
+    fn exceptions_with_messages() {
+        let src = "CALL FUNCTION 'Z' EXCEPTIONS a = 1 MESSAGE DATA(m) b = 2 MESSAGE n OTHERS = 3.";
+        let file = abap_syntax::parse(src);
+        let c = crate::calls::new_call(m::CallKind::Function, "Z".into(), false, Vec::new());
+        let found: Vec<(String, String)> =
+            arguments(&file, &file.statements[0], &c, 0, &Default::default())
+                .into_iter()
+                .map(|a| (a.parameter.unwrap_or_default(), a.value))
+                .collect();
+        assert_eq!(
+            found,
+            [("a", "1"), ("b", "2"), ("others", "3")].map(|(p, v)| (p.to_string(), v.to_string()))
+        );
     }
 
     #[test]
