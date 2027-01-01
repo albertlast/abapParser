@@ -376,7 +376,7 @@ FORM price USING iv_qty TYPE i CHANGING cv_price TYPE p.
 ENDFORM.
 ```
 
-For this form, the step `cv_price = cv_price * '0.9'` has the guards `iv_qty > 0` and `iv_qty >= 100`. Its read of `cv_price` comes from the entry. The effects are `cv_price` with the inputs `cv_price` and `iv_qty`.
+For this form, the step `cv_price = cv_price * '0.9'` has the guards `iv_qty > 0` and `iv_qty >= 100`. Its read of `cv_price` comes from the entry. The effects are `cv_price` with the inputs `cv_price` and `iv_qty`. Inputs that are constants, like `abap_true` or `zcl_x=>c_open`, are also in the `constants` of the procedure, as far as their declaration is known.
 
 ```abap
 METHOD total.    " IMPORTING iv_vbeln EXPORTING ev_total
@@ -447,7 +447,7 @@ It speaks the protocol versions 2026-07-28, where every request names its versio
 
 | Tool                        | Answers                                                                                                                                                                                                  |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_source`                | source of an object with row numbers, optionally a row range                                                                                                                                             |
+| `get_source`                | source of an object with row numbers; `procedure` for one method, form or function module, or a row range                                                                                                |
 | `get_symbols`               | classes, interfaces, methods with signatures, attributes, types, forms, declarations, written like ABAP; for a CDS view (`DDLS:NAME`) its sources, associations and the fields of its elements           |
 | `get_call_graph`            | calls from objects with calling procedure and row, followed `depth` hops; one line per call, `detail: "full"` for JSON                                                                                   |
 | `get_logic`                 | per procedure its parameters and effects: what it writes, in which statements, under which conditions, from which inputs; `procedure` for one, `detail: "full"` for every statement and the control flow |
@@ -522,7 +522,7 @@ cargo run -p abap-cli -- logic zcl_demo.clas.abap --text
 
 ### Compact text
 
-The JSON is the complete form. For language models, and for reading, `--text` and the `text` functions of the packages give a compact form: definitions written like ABAP, one line per call or database access, and per procedure its effects with the statements writing them and the conditions they run under. Rows tell where to find things. Over the corpus it is 7.3 times shorter than the JSON for symbols and 6.0 times for logic. The MCP server answers in it by default.
+The JSON is the complete form. For language models, and for reading, `--text` and the `text` functions of the packages give a compact form: definitions written like ABAP, one line per call or database access, and per procedure its effects with the statements writing them and the conditions they run under. A condition of several statements is written once, with the statements indented below it, effects that differ only in their names are one line, and inputs known to be constants are left out: the conditions and statements show them, and the JSON has them in `inputs` and `constants`. Rows tell where to find things. Over the corpus it is 7.1 times shorter than the JSON for symbols and 12.7 times for logic. The MCP server answers in it by default.
 
 ```
 zcl_orders->save 21-27

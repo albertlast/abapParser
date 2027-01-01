@@ -1348,6 +1348,10 @@ pub struct Procedure {
     /// what it writes, as far as its calls were followed: complete when
     /// `not_followed` and `incomplete_through` are empty
     pub effects: Vec<Effect>,
+    /// the inputs of the effects that are constants: they never change, and
+    /// the text output leaves them out
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub constants: Vec<String>,
     /// calls of the procedure itself that were not followed, with the
     /// reason; lock modules are left out, their effect is the lock
     #[serde(skip_serializing_if = "Vec::is_empty", default)]

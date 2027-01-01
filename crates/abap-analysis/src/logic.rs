@@ -268,6 +268,7 @@ impl<'w> Engine<'w> {
             self.summary(o, k);
         }
         self.mark_incomplete(o);
+        self.mark_constants(o);
         let procs = std::mem::take(&mut self.objects[o].procs);
         let total = procs.len();
         let out: Vec<m::Procedure> = procs
@@ -277,6 +278,27 @@ impl<'w> Engine<'w> {
             .collect();
         self.not_analyzed += total - out.len();
         out
+    }
+
+    /// Notes in the procedures of an object which inputs of their effects are
+    /// constants.
+    fn mark_constants(&mut self, o: usize) {
+        let ws = self.workspace;
+        let object = &mut self.objects[o];
+        for p in &mut object.procs {
+            let p = &mut p.procedure;
+            let inputs: BTreeSet<&String> = p.effects.iter().flat_map(|e| &e.inputs).collect();
+            if inputs.is_empty() {
+                continue;
+            }
+            let types = crate::types::Types::of_block(&object.symbols, &p.block)
+                .with_classes(ws.map(|w| w as &dyn crate::types::Repository));
+            p.constants = inputs
+                .into_iter()
+                .filter(|i| types.is_constant(i))
+                .cloned()
+                .collect();
+        }
     }
 
     /// Notes in the procedures of an object which procedures they call have
@@ -2442,6 +2464,7 @@ fn procedure<'a>(
         body,
         flow,
         effects: Vec::new(),
+        constants: Vec::new(),
         not_followed: Vec::new(),
         incomplete_through: Vec::new(),
     })
@@ -5641,6 +5664,74 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inputs_that_are_constants() {
+        let l = crate::logic(
+            "INTERFACE lif.
+  CONSTANTS c_i TYPE i VALUE 1.
+ENDINTERFACE.
+CLASS lcl_top DEFINITION.
+  PUBLIC SECTION.
+    CONSTANTS: BEGIN OF gc_s, a TYPE i VALUE 1, END OF gc_s.
+    CONSTANTS c_top TYPE i VALUE 2.
+    CLASS-DATA gv_static TYPE i.
+ENDCLASS.
+CLASS lcl DEFINITION INHERITING FROM lcl_top.
+  PUBLIC SECTION.
+    INTERFACES lif.
+    METHODS run IMPORTING c_own TYPE i.
+    CONSTANTS c_own TYPE i VALUE 3.
+    DATA: mo TYPE REF TO lcl_top, mv TYPE i.
+ENDCLASS.
+CLASS lcl IMPLEMENTATION.
+  METHOD run.
+    mv = c_own + c_top + lif~c_i + lif=>c_i + gc_s-a + lcl_top=>c_top
+       + mo->c_top + mo->gv_static + lcl_top=>gv_static + zcl_other=>c_x.
+  ENDMETHOD.
+ENDCLASS.",
+        );
+        let p = procedure(&l, "run");
+        // the parameter hides the constant; zcl_other is not known
+        assert_eq!(
+            p.constants,
+            [
+                "c_top",
+                "gc_s",
+                "lcl_top=>c_top",
+                "lif=>c_i",
+                "lif~c_i",
+                "mo->c_top"
+            ]
+        );
+        let inputs = &p.effects[0].inputs;
+        for i in [
+            "c_own",
+            "c_top",
+            "lcl_top=>gv_static",
+            "mo->gv_static",
+            "zcl_other=>c_x",
+        ] {
+            assert!(inputs.contains(&i.to_string()), "{i} in {inputs:?}");
+        }
+    }
+
+    #[test]
+    fn exceptions_with_messages_are_no_data() {
+        let l = crate::logic(
+            "DATA gv_msg TYPE c LENGTH 80.
+FORM f.
+  CALL FUNCTION 'Z_X' DESTINATION 'NONE'
+    EXCEPTIONS system_failure = 1 MESSAGE gv_msg communication_failure = 2 MESSAGE gv_msg OTHERS = 3.
+ENDFORM.",
+        );
+        let effects: Vec<&str> = l.procedures[0]
+            .effects
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(effects, ["gv_msg"]);
+    }
+
+    #[test]
     fn every_component_is_an_access() {
         let l = crate::logic(
             "FORM f USING ls TYPE ty CHANGING gs TYPE ty.
@@ -6805,6 +6896,7 @@ ENDFORM.",
         assert_eq!(four.guards[0].subrc, [1, 3, 8]);
         // what READ TABLE found decides the write
         assert_eq!(effect(f, "gv_err").inputs, ["abap_true", "it_tab"]);
+        assert_eq!(f.constants, ["abap_true"]);
         // sy-subrc itself is no effect
         assert!(f.effects.iter().all(|e| !e.name.starts_with("sy")));
         assert!(crate::text::logic(&l)

@@ -49,8 +49,8 @@ KIND:NAME: CLAS:ZCL_ORDERS, INTF:ZIF_X, PROG:ZREPORT (also includes), \
 FUNC:Z_FM, FUGR:ZGROUP, TABL:BAPIRET2 (dictionary structures and tables), \
 DTEL:XUBNAME, DOMA:XUBNAME (domains, from folders), TTYP:STRING_TABLE (table types), TYPE:ABAP (type groups), DDLS:I_COUNTRY (CDS views: get_symbols tells their sources and fields). Sources come from local folders and/or an SAP system and \
 include SAP standard code. Start with get_symbols or get_logic for an \
-object; follow calls with get_call_graph; read code with get_source using \
-the rows the other tools report.";
+object; follow calls with get_call_graph; read code with get_source, by \
+procedure or the rows the other tools report.";
 
 pub struct Server {
     workspace: Option<Workspace>,
@@ -374,6 +374,9 @@ impl Server {
 
     fn source(&self, args: &Value) -> Result<String, Failure> {
         let r = self.reference(args)?;
+        if let Some(wanted) = args.get("procedure").and_then(Value::as_str) {
+            return self.procedure_source(args, wanted);
+        }
         // dictionary types come as their DDL source or XML
         let unit = self
             .workspace()?
@@ -393,6 +396,56 @@ impl Server {
                 "\nlocal classes and types of a global class are in its parts: \
                  CLAS:NAME/definitions, /implementations, /macros, /testclasses\n",
             );
+        }
+        Ok(out)
+    }
+
+    /// The source of one procedure, from whichever source of the object has
+    /// it: an include, or the local classes of a class.
+    fn procedure_source(&self, args: &Value, wanted: &str) -> Result<String, Failure> {
+        let object = self.object(args)?;
+        let mut out = String::new();
+        for u in &object.units {
+            let blocks = abap_analysis::statement_blocks(&u.file);
+            let mut rows: Option<(m::BlockRef, u32, u32)> = None;
+            let mut found = Vec::new();
+            for (b, s) in blocks.into_iter().zip(&u.file.statements) {
+                // comments in event blocks belong to no block
+                if matches!(s.kind.as_str(), "Comment" | "Empty") {
+                    continue;
+                }
+                let b = b.filter(|b| is_procedure(b, wanted));
+                let (Some(first), Some(last)) = (s.tokens.first(), s.tokens.last()) else {
+                    continue;
+                };
+                let first = u.file.lexed.tokens[*first].start.row;
+                let last = u.file.lexed.tokens[*last].start.row;
+                match (&mut rows, b) {
+                    (Some((block, _, end)), Some(b)) if *block == b => *end = last,
+                    (_, b) => {
+                        found.extend(std::mem::replace(&mut rows, b.map(|b| (b, first, last))))
+                    }
+                }
+            }
+            found.extend(rows);
+            if found.is_empty() {
+                continue;
+            }
+            out.push_str(&format!("{} ({})\n", u.reference, u.origin));
+            let lines: Vec<&str> = u.file.lexed.source.lines().collect();
+            for (_, first, last) in found {
+                for row in first..=last {
+                    let line = lines.get(row as usize - 1).copied().unwrap_or_default();
+                    out.push_str(&format!("{row:>5}| {line}\n"));
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err(Failure::Tool(format!(
+                "no procedure {wanted} in {}; get_symbols lists what it has, \
+                 an inherited method is in the superclass",
+                self.reference(args)?
+            )));
         }
         Ok(out)
     }
@@ -533,26 +586,28 @@ impl Detail {
     }
 }
 
-/// Keeps the procedures named by the `procedure` argument: `name`,
-/// `class->name` or `class=>name`, case insensitive.
+/// Whether a block is the procedure `wanted`: `name`, `class->name` or
+/// `class=>name`, case insensitive.
+fn is_procedure(block: &m::BlockRef, wanted: &str) -> bool {
+    let (class, name) = match wanted.split_once("->").or_else(|| wanted.split_once("=>")) {
+        Some((c, n)) => (Some(c), n),
+        None => (None, wanted),
+    };
+    block.name.eq_ignore_ascii_case(name)
+        && class.is_none_or(|c| {
+            block
+                .class
+                .as_deref()
+                .is_some_and(|x| x.eq_ignore_ascii_case(c))
+        })
+}
+
+/// Keeps the procedures named by the `procedure` argument.
 fn filter_procedures(logic: &mut m::FileLogic, args: &Value) {
     let Some(wanted) = args.get("procedure").and_then(Value::as_str) else {
         return;
     };
-    let wanted = wanted.to_ascii_lowercase();
-    let (class, name) = match wanted.split_once("->").or_else(|| wanted.split_once("=>")) {
-        Some((c, n)) => (Some(c.to_string()), n.to_string()),
-        None => (None, wanted),
-    };
-    logic.procedures.retain(|p| {
-        p.block.name.eq_ignore_ascii_case(&name)
-            && class.as_deref().is_none_or(|c| {
-                p.block
-                    .class
-                    .as_deref()
-                    .is_some_and(|x| x.eq_ignore_ascii_case(c))
-            })
-    });
+    logic.procedures.retain(|p| is_procedure(&p.block, wanted));
     // only the views these procedures access
     let mut tables = std::collections::HashSet::new();
     let mut todo: Vec<&m::Step> = logic.procedures.iter().flat_map(|p| &p.body).collect();
@@ -633,11 +688,12 @@ fn tools() -> Value {
         {
             "name": "get_source",
             "title": "ABAP source",
-            "description": "Source code of an object with row numbers. A global class's local classes are in CLAS:NAME/implementations and /definitions.",
+            "description": "Source code of an object with row numbers; name a procedure to read only that. A global class's local classes are in CLAS:NAME/implementations and /definitions.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "object": object,
+                    "procedure": {"type": "string", "description": "only this procedure (method, form, function module), from any source of the object: name, class->name or class=>name; far shorter than the whole object"},
                     "start_row": {"type": "integer", "minimum": 1},
                     "end_row": {"type": "integer", "minimum": 1},
                 },
@@ -768,6 +824,14 @@ CLASS zcl_orders IMPLEMENTATION.
     ENDIF.
   ENDMETHOD.
 ENDCLASS.",
+        );
+        p.insert(
+            SourceRef::new(ObjectKind::Prog, "ZREP"),
+            "REPORT zrep.\nINCLUDE zrep_f01.\nSTART-OF-SELECTION.\n\" note\n  PERFORM f.\n",
+        );
+        p.insert(
+            SourceRef::new(ObjectKind::Prog, "ZREP_F01"),
+            "FORM f.\n\" note\nENDFORM.\n",
         );
         p.insert_badi(abap_analysis::abap_source::Badi {
             name: "ZBADI_ORDER".into(),
@@ -1021,6 +1085,31 @@ ENDCLASS.",
             "{text}"
         );
         assert!(!text.contains("ENDCLASS"));
+        let source = |args: Value| call(&s, "get_source", args);
+        for name in ["SAVE", "zcl_orders->save"] {
+            let (text, err) = source(json!({"object": "CLAS:ZCL_ORDERS", "procedure": name}));
+            assert!(!err);
+            assert!(text.contains("\n    6|   METHOD save.\n"), "{text}");
+            assert!(text.ends_with("\n   11|   ENDMETHOD.\n"), "{text}");
+        }
+        // a form in an include of the program, an event with a comment
+        let (text, _) = source(json!({"object": "PROG:ZREP", "procedure": "f"}));
+        assert!(text.starts_with("PROG:ZREP_F01"), "{text}");
+        assert!(
+            text.ends_with("    1| FORM f.\n    2| \" note\n    3| ENDFORM.\n"),
+            "{text}"
+        );
+        let (text, _) = source(json!({"object": "PROG:ZREP", "procedure": "start-of-selection"}));
+        assert!(
+            text.ends_with("    3| START-OF-SELECTION.\n    4| \" note\n    5|   PERFORM f.\n"),
+            "{text}"
+        );
+        let (text, err) = source(json!({"object": "CLAS:ZCL_ORDERS", "procedure": "nope"}));
+        assert!(err);
+        assert!(
+            text.starts_with("no procedure nope in CLAS:ZCL_ORDERS"),
+            "{text}"
+        );
 
         let (text, _) = call(
             &s,
@@ -1044,7 +1133,7 @@ ENDCLASS.",
         );
         assert!(
             text.contains(
-                "  writes ZORDERS (database table) at 8; from iv_id\n  calls not followed (other object): function Z_LOG at 9\n  statements:\n        8 UPDATE zorders SET status = 'S' WHERE id = iv_id.  when iv_id > 0\n"
+                "  writes ZORDERS (database table) at 8; from iv_id\n  calls not followed (other object): function Z_LOG at 9\n  statements:\n    8 UPDATE zorders SET status = 'S' WHERE id = iv_id.  when iv_id > 0\n"
             ),
             "{text}"
         );
